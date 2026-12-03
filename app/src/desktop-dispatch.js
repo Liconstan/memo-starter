@@ -21,6 +21,11 @@ export async function queueDesktop(thread, message) {
 // A queued wakeup older than this with no contact gives one memo to the manager, then one to the owner.
 export const STALL_MAIN_MS = 15 * 60000;
 export const STALL_OWNER_MS = 60 * 60000;
+// An inbox read without the wakeup's token (contact) holds back the stall alarm for at most this long after the queue
+// time. A turn that still reads its inbox an hour after the wakeup was queued is rare (a worker does a bounded batch),
+// and without a limit a wakeup that Codex lost would stay outstanding for good with no alarm, as long as anything
+// reads the inbox every few minutes.
+export const CONTACT_HOLD_MS = 60 * 60000;
 export const resumeLine = (name) => `Resume. Process the ${name} queue now.`;
 
 // A durable outbox of wakeups. Acceptance means queued, never proof of execution.
@@ -134,9 +139,10 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
       .all(a.name, a.desktopThread).map(x => x.event).filter(e => wanted.includes(e));
     if (!waiting.length) return;
     // A pause is not a stall: after memo resume the time counts from the resume. A chat that still reads its inbox
-    // (a long turn, with the wakeup waiting behind it in Codex) is not stalled either.
-    const age = now().getTime() - Math.max(Date.parse(out[0].at), w.resumed_at ? Date.parse(w.resumed_at) : 0,
-      w.contact_at ? Date.parse(w.contact_at) : 0);
+    // (a long turn, with the wakeup waiting behind it in Codex) is not stalled either, but only up to CONTACT_HOLD_MS
+    // after that start: then the time runs, the alarm fires, and the next inbox read counts as the pickup (received).
+    const start = Math.max(Date.parse(out[0].at), w.resumed_at ? Date.parse(w.resumed_at) : 0);
+    const age = now().getTime() - Math.max(start, Math.min(w.contact_at ? Date.parse(w.contact_at) : 0, start + CONTACT_HOLD_MS));
     const who = displayName(a.name);
     const since = new Intl.DateTimeFormat('en-US', { timeZone: store.timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
       .format(new Date(out[0].at));
@@ -184,7 +190,7 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
       const sentAt = now().toISOString();
       const token = randomBytes(4).toString('hex');
       for (const event of pending) update.run('sending', sentAt, null, token, a.name, a.desktopThread, event);
-      const message = `Memo arrival for ${a.name} (${pending.slice(0, 5).join(', ')}${pending.length > 5 ? ', more pending' : ''}). Run ${join(root, 'scripts/memo')} worker inbox --as ${a.name} --wakeup ${token}. `
+      const message = `Memo arrival for ${a.name} (${pending.slice(0, 5).join(', ')}${pending.length > 5 ? ', more pending' : ''}). Run \`${join(root, 'scripts/memo')} worker inbox --as ${a.name} --wakeup ${token}\` with that token. `
         + `If paused or context_due, stop quietly. Otherwise read the current charter if needed, then use worker read <id> `
         + `and worker checkpoint <id> working before acting. Process one task, checkpoint progress, and reply on its original memo. `
         + `Do not resume a user pause. This is an arrival-triggered wakeup.`;
@@ -237,20 +243,27 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
   // wakeup with a token is outstanding (nothing queued, or a wakeup from before tokens). A read without the token in the
   // middle of a turn is contact only: the wakeup still waits in the Codex queue, and counting it as picked up let the
   // next wakeup be queued behind it, one for each task of the turn.
+  // After the stall alarm has fired (alarm >= 1) any inbox read is the pickup. Contact holds the alarm back during a
+  // turn, so a fired alarm means the wakeup is lost or the worker dropped the token; the owner's step ("Resume. Process
+  // the queue now.") gives a read without a token, and it must end the stall.
   function received(name, wakeup = null) {
     const a = known(name);
     const at = now().toISOString();
     const tokens = db.prepare("SELECT DISTINCT wakeup FROM desktop_wakeups WHERE agent = ? AND thread = ? AND state IN ('queued', 'sending') AND wakeup IS NOT NULL")
       .all(a.name, a.desktopThread).map(r => r.wakeup);
-    setWorker(name, tokens.length && !tokens.includes(wakeup) ? { contact_at: at } : { contact_at: at, pickup_at: at });
+    const pickup = !tokens.length || tokens.includes(wakeup) || worker(name).alarm >= 1;
+    setWorker(name, pickup ? { contact_at: at, pickup_at: at } : { contact_at: at });
     settle(a);
   }
+  // The token as the worker gave it back. A model may copy it with the backtick or the full stop next to it, or in
+  // capitals: that is still the token. Anything else is no token (contact only), never an error: an inbox read that
+  // fails gives the worker no inbox and Memo no contact.
+  const tokenOf = (wakeup) => (typeof wakeup === 'string' && wakeup.trim().toLowerCase().match(/^[`'"]?([a-f0-9]{8})[`'".,;:]*$/)?.[1]) || null;
   function inbox(name, offset = 0, wakeup = null) {
     if (!Number.isInteger(offset) || offset < 0) throw new MemoError(400, 'Offset must be a nonnegative integer.');
-    if (wakeup !== null && !/^[a-f0-9]{8}$/.test(wakeup)) throw new MemoError(400, 'Wakeup must be the 8-character token of the arrival message.');
     known(name);
     if (worker(name).paused) return { paused: true, to_you: [], results: [], noted: [] };
-    received(name, wakeup);
+    received(name, tokenOf(wakeup));
     const news = store.news(name);
     const short = m => ({ id: m.id, sender: m.sender, title: (m.title || m.text.split('\n')[0]).slice(0, 160),
       state: m.state, progress: task(name, m.id)?.state || 'ready' });

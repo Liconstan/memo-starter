@@ -61,11 +61,14 @@ lets the worker finish a sign-in alone is off by default. Do not use
 - Stall alarm. Each wakeup carries a token, and the command in its text is `memo worker inbox --as gpt --wakeup TOKEN`.
   A wakeup counts as picked up on the inbox read that gives its token back. An inbox read without the token (between
   the tasks of one turn, or the older `memo wait`) counts as contact only while a wakeup with a token is outstanding:
-  Codex holds a message queued during a turn until the turn ends, so such a read cannot have seen it. Contact holds back
-  the stall alarm; a status update does not count. The 30-second scan checks this with no model call. A wakeup not
-  picked up for 15 minutes gives one memo to `main` with the pending memo ids; after 60 minutes the owner gets one memo
-  with the step: open the worker's chat in the Codex app and type "Resume. Process the gpt queue now." One alarm of each
-  level per stall; contact ends the stall and closes the owner's memo.
+  Codex holds a message queued during a turn until the turn ends, so such a read cannot have seen it. A token that is
+  not readable counts as no token, never as an error. Contact holds back the stall alarm, for at most 60 minutes after
+  the queue time of the wakeup; a status update does not count. The 30-second scan checks this with no model call. A
+  wakeup not picked up for 15 minutes (with no contact, or past those 60 minutes) gives one memo to `main` with the
+  pending memo ids; after 60 minutes the owner gets one memo with the step: open the worker's chat in the Codex app and
+  type "Resume. Process the gpt queue now." One alarm of each level per stall. After an alarm, any inbox read counts as
+  the pickup, with or without the token: it ends the stall and closes the owner's memo. So a wakeup that Codex lost
+  needs no `memo resume --clear`; the owner's step is enough.
 - One outstanding wakeup. While a queued wakeup is not picked up, no other message is queued. A turn that works
   through several tasks therefore leaves at most one wakeup behind it in the chat, not one for each task. New events wait as
   `pending` and go as one message after the next contact, so a chat that was closed for days gets one wakeup, not a
