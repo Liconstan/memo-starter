@@ -361,8 +361,9 @@ export function createStore(db, { names, owner = 'owner', forwardTo = names.filt
     });
   }
 
-  // by: as for reply.
-  function close(id, text, by) {
+  // by: as for reply. why: { routine: true } or { cancelled: true } from memo close --routine / --cancelled, for the
+  // 'close' event.
+  function close(id, text, by, why = {}) {
     return tx(() => {
       const c = getOpen(id);
       const body = checkText('text', text, false);
@@ -371,9 +372,30 @@ export function createStore(db, { names, owner = 'owner', forwardTo = names.filt
       db.prepare(`UPDATE memos SET reply = ?, state = 'closed', closed = ? WHERE id = ?`).run(body, at, c.id);
       dropDraft(c.id);
       relink(c.id);
-      record('close', c.id, actor, { ...inferred, text: body, ...answerTimes(c, actor, at) }, at);
+      record('close', c.id, actor, { ...inferred, text: body, ...(why.routine ? { routine: true } : {}), ...(why.cancelled ? { cancelled: true } : {}), ...answerTimes(c, actor, at) }, at);
       return get(c.id);
     });
+  }
+
+  // The check before an agent closes a memo from the owner (memo SYS-178): the text of a close never reaches the
+  // Inbox, so the answer must be there as its own memo first. The close goes on when a memo from the closing agent
+  // to the owner names this memo as its origin (--re), or when the close says why no answer is due: routine (a
+  // scheduled memo in the owner's name: a nightly sync, a daily review, a focus card refresh, a meeting follow-up,
+  // whose result is its own memo or none) or cancelled (the owner took the task back). Throws 409 with the command
+  // to run. The owner closes her own memo freely, and a memo from anyone else has no such check. Only /api/close
+  // runs this; the server's own closes (store.close) do not.
+  function checkAnswered(id, by, { routine, cancelled } = {}) {
+    for (const [name, v] of [['routine', routine], ['cancelled', cancelled]]) {
+      if (v !== undefined && typeof v !== 'boolean') throw new MemoError(400, `${name} must be true or false.`);
+    }
+    const c = getOpen(id);
+    const { actor } = who(by, c.recipient);
+    if (c.sender !== owner || actor === owner || routine || cancelled) return;
+    const linked = db.prepare("SELECT 1 FROM memos WHERE sender = ? AND recipient = ? AND (',' || re || ',') LIKE ?").get(actor, owner, `%,${c.id},%`);
+    if (linked) return;
+    throw new MemoError(409, `Memo ${c.id} is from ${owner}, and no memo from ${actor} to ${owner} has --re ${c.id}. The text of a close does not reach the Inbox, so send the answer as its own memo first, then close again:\n`
+      + `  memo send --from ${actor} --to ${owner} --impact <1-5> --effort <${EFFORTS.join('|')}> --title "<title>" --re ${c.id} -- <the answer, the finding, the question or the plan>\n`
+      + `If memo ${c.id} is a scheduled routine (a nightly sync, a daily review, a focus card refresh, a meeting follow-up), close it with --routine. If ${owner} cancelled the task, close it with --cancelled.`);
   }
 
   // The draft of the owner for an open memo to the owner: the text of the reply field that she did not send yet.
@@ -790,5 +812,5 @@ export function createStore(db, { names, owner = 'owner', forwardTo = names.filt
   const holdsOpen = (fragment) => db.prepare(`SELECT COUNT(*) AS n FROM memos m WHERE m.state = 'open' AND (instr(m.text, ?) > 0
     OR instr(coalesce(m.reply, ''), ?) > 0 OR EXISTS (SELECT 1 FROM notes WHERE memo_id = m.id AND instr(text, ?) > 0))`).get(fragment, fragment, fragment).n > 0;
 
-  return { get, send, reply, close, edit, brief, note, compact, seen, check, adjust, ack, forward, tag, postpone, postponed, answered, titles, closedTexts, list, fired, undelivered, move, news, search, archive, corrections, counts, draft, drafts, thread, threads, holdsOpen, inboxLoaded, timeZone, workstreams };
+  return { get, send, reply, close, checkAnswered, edit, brief, note, compact, seen, check, adjust, ack, forward, tag, postpone, postponed, answered, titles, closedTexts, list, fired, undelivered, move, news, search, archive, corrections, counts, draft, drafts, thread, threads, holdsOpen, inboxLoaded, timeZone, workstreams };
 }

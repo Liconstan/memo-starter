@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { createFiles, disposition } from '../src/files.js';
-import { safeFileName, withFile, fileLinks, FILE_MAX_BYTES } from '../ui/attach.js';
+import { safeFileName, withFile, fileLinks, FILE_MAX_BYTES, FILE_MAX_LABEL } from '../ui/attach.js';
 import { inline } from '../ui/markdown.js';
 import { makeApp, TOKEN, LIAISON_TOKEN, ROOT } from './helpers.js';
 
@@ -34,6 +34,8 @@ test('each allowed file goes in and comes back as a download with a safe type', 
     [Buffer.from('Notes: café ✓\n'), 'notes.txt', 'txt', text],
     [Buffer.from('# Plan\n\n- one\n'), 'plan.md', 'md', text],
     [Buffer.from('{"a":1}'), 'data.json', 'json', text],
+    [Buffer.from('{"a":1}\n{"a":2}\n'), 'export.jsonl', 'jsonl', text],
+    [Buffer.from('{"a":1}\n'), 'Export.NDJSON', 'ndjson', text],
     [Buffer.from('<!doctype html><script>alert(1)</script>'), 'page.html', 'html', text],
     [Buffer.from('<p>old page</p>'), 'old.HTM', 'htm', text],
     [heif('heic'), 'IMG_0001.HEIC', 'heic', 'image/heic'],
@@ -81,18 +83,20 @@ test('svg, js, an executable, a plain zip, and a fake HEIC are refused', async (
   for (const [bytes, original] of cases) {
     const r = await post(app, bytes, original);
     assert.equal(r.status, 400, original);
-    assert.match((await r.json()).error, /PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, HTML, or HEIC\/HEIF/, original);
+    assert.match((await r.json()).error, /PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, JSON Lines, HTML, or HEIC\/HEIF/, original);
   }
   assert.equal((await post(app, Buffer.alloc(0), 'empty.txt')).status, 400);
 });
 
-test('a file of more than 20 MB is refused', async () => {
+test('a file of more than 100 MB is refused, and the messages come from the constant', async () => {
+  assert.equal(FILE_MAX_BYTES, 100 * 1024 * 1024);
+  assert.equal(FILE_MAX_LABEL, '100 MB');
   const { app } = makeApp();
   const r = await post(app, Buffer.concat([PDF, Buffer.alloc(FILE_MAX_BYTES)]), 'big.pdf');
   assert.equal(r.status, 413);
-  assert.match((await r.json()).error, /20 MB/);
+  assert.match((await r.json()).error, /100 MB/);
   const files = createFiles(mkdtempSync(join(tmpdir(), 'memo-files-')));
-  assert.throws(() => files.save(Buffer.concat([PDF, Buffer.alloc(FILE_MAX_BYTES)]), 'big.pdf'), /20 MB/);
+  assert.throws(() => files.save(Buffer.concat([PDF, Buffer.alloc(FILE_MAX_BYTES)]), 'big.pdf'), /100 MB/);
 });
 
 test('a file needs the full token', async () => {

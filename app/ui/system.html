@@ -90,6 +90,8 @@
 </div>
 <script type="module">
 import { api, apiFile, el, button, tokenForm, note, age, ownerAvatar } from '/ui/common.js';
+// The names the pages show for the agents (memo 1408).
+import { displayName } from '/ui/agentstate.js';
 import { render as markdown, makeFrame } from '/ui/markdown.js';
 
 document.getElementById('owner-avatar').replaceWith(ownerAvatar('__OWNER__'));
@@ -138,7 +140,7 @@ function syncBlock(what, s, extra) {
 function showSync() {
   const { vault, code } = data;
   const vaultExtra = [vault.fetchedAt ? `Last fetch from GitHub ${when(vault.fetchedAt)}.` : 'No fetch yet.', vault.mapUncommitted ? 'The rebuilt map is not committed yet; the nightly sync commits it.' : ''].filter(Boolean).join(' ');
-  const codeExtra = code.unknownRemote ? `GitHub has a commit on ${code.remoteBranch} that this Mac does not have. Ask an agent to look.` : `Branch ${code.branch} on this computer against ${code.remoteBranch} on GitHub.`;
+  const codeExtra = code.unknownRemote ? `GitHub has a commit on ${code.remoteBranch} that this Mac does not have. Ask ${displayName('second')} to look.` : `Branch ${code.branch} on this computer against ${code.remoteBranch} on GitHub.`;
   byId('sync').replaceChildren(syncBlock('Vault:', vault, vaultExtra), syncBlock('Memo code backup:', code, codeExtra));
   byId('checked').textContent = vault.checkedAt ? `Last check ${age(vault.checkedAt)}` : 'Not checked yet';
 }
@@ -318,7 +320,7 @@ function editDoc(id) {
     } catch (error) { say(error.message, 'bad'); }
   }, 'Load the version that is on the disk now and keep your text in the box');
   reload.hidden = true;
-  const hint = el('p', { className: 'dim' }, doc.where === 'local' ? 'This is the live charter on the Mac mini. A save keeps a copy of the old text in local/charters/.history and a backup in the vault.' : 'A save pulls the vault, commits this file alone, and pushes to GitHub.');
+  const hint = el('p', { className: 'dim' }, doc.where === 'local' ? 'This is the live charter on the Mac. A save keeps a copy of the old text in local/charters/.history and a backup in the vault.' : 'A save pulls the vault, commits this file alone, and pushes to GitHub.');
   body.replaceChildren(hint, editor, result, el('div', { className: 'row' }, save, cancel, reload));
   state.editing = true;
   area.focus();

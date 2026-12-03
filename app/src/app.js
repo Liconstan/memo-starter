@@ -7,13 +7,14 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { MemoError, SERVER_ACTOR } from './memos.js';
 import { disposition } from './files.js';
-import { FILE_MAX_BYTES, videoLinks } from '../ui/attach.js';
+import { FILE_MAX_BYTES, FILE_MAX_LABEL, videoLinks } from '../ui/attach.js';
 import { placeTicks } from './ticks.js';
 import { dueSoon } from './rank.js';
 import { parseCalendar, eventsOn, validZone } from './ical.js';
 import { CAPABILITIES, pickSpecialist, taskCapability } from '../ui/specialists.js';
 import { pickAgent } from '../ui/agentstate.js';
 import { parseMinimal } from '../ui/filter.js';
+import { asanaFile, focusFile } from './paths.js';
 import { createPetArt, PET_ROUTE } from './pets.js';
 import { predictAll, othersAll, spreadLine } from './registry.js';
 
@@ -148,7 +149,7 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
   // that folder.
   app.get(PET_ROUTE, (c) => {
     const found = petArt.file(c.req.param('agent'), c.req.param('feeling'), { still: c.req.query('still') === '1' });
-    return found ? c.body(found.bytes, 200, { 'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff' }) : c.notFound();
+    return found ? c.body(found.bytes, 200, { 'Content-Type': found.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache' }) : c.notFound();
   });
   app.get('/inbox', page('inbox.html'));
   app.get('/agents', page('agents.html'));
@@ -218,7 +219,15 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
       if (!picked?.name) throw new MemoError(409, `No verified worker is available for ${capability}. Select an agent explicitly or wait for the desktop connection.`);
       b.to = picked.name;
     }
-    const sent = store.send(b);
+    // A memo from an agent to the owner with no --re takes the current memo of the agent as its origin: the memo that
+    // its status line names (memo status --as main "Memo 1941: ..."), so the answer is linked to the task with no
+    // more work (memo SYS-178). no_re: true (memo send --no-re) turns this off for one memo.
+    if (b.no_re !== undefined && typeof b.no_re !== 'boolean') throw new MemoError(400, 'no_re must be true or false.');
+    const noRe = b.re === undefined || b.re === null || b.re === '' || (Array.isArray(b.re) && !b.re.length);
+    const current = b.to === owner && b.from !== owner && noRe && !b.no_re ? agents.currentMemo(b.from) : null;
+    if (current) b.re = [current.id];
+    delete b.no_re;
+    const sent = { ...store.send(b), ...(current ? { re_filled: current } : {}) };
     // A long agent that sits idle at its prompt gets a nudge to read its queue. See agents.arrived.
     // nudged: the server typed that wake-up (or queued the wakeup of a desktop worker), so the Inbox can say so in the
     // line that follows a memo from Send to its agent (memo 1407, ui/sendstage.js).
@@ -248,7 +257,10 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
   app.post('/api/close', async (c) => {
     const b = await body(c);
     only(c, store.get(b.id).recipient === LIAISON);
-    const memo = store.close(b.id, b.text, by(c, b));
+    // An agent that closes a memo from the owner needs its answer in the Inbox first, or --routine or --cancelled.
+    const why = { routine: b.routine, cancelled: b.cancelled };
+    store.checkAnswered(b.id, by(c, b), why);
+    const memo = store.close(b.id, b.text, by(c, b), why);
     agents.arrived(memo.sender);
     releaseVideos(memo, memo.reply || '');
     return c.json(memo);
@@ -403,6 +415,71 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
   app.put('/api/prefs', writePrefs);
   // The pages send every write as a POST (ui/common.js api).
   app.post('/api/prefs', writePrefs);
+  // Read only: the open Asana tasks of the owner, for the widget "Asana: due next" of the Inbox (memo 1623). The server
+  // has no Asana token and asks Asana nothing: the agents write data/asana-mine.json,
+  // {"updated": "<ISO time>", "tasks": [{"gid", "name", "due_on": "YYYY-MM-DD", "project", "parent", "url"}]}, and
+  // this route gives it. No file, a file that does not parse, or one of another shape gives no list (updated null).
+  // A task with no name is left out; a due date that is no day counts as none; the address is kept only when it is
+  // one of app.asana.com, so the page never makes a link to another place. The owner only. The route writes nothing,
+  // and it is not among the reads of the ledger (src/ledger.js, READS): no task goes to the GitHub copy of the Inbox.
+  const asanaPath = asanaFile(dataDir);
+  const ASANA_MAX = 500;
+  const asanaText = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+  // A day of the calendar: 2026-02-31 is none.
+  const asanaDay = (v) => {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const at = Date.parse(`${v}T12:00:00Z`);
+    return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === v ? v : null;
+  };
+  const asanaMine = () => {
+    let data = null;
+    try { data = JSON.parse(readFileSync(asanaPath, 'utf8')); } catch { /* no file yet, or a broken one */ }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.tasks)) return { updated: null, tasks: [] };
+    const tasks = data.tasks.filter((t) => t && typeof t === 'object' && asanaText(t.name, 500)).slice(0, ASANA_MAX).map((t) => {
+      const gid = asanaText(t.gid, 40);
+      const url = asanaText(t.url, 500);
+      return { gid, name: asanaText(t.name, 500), due_on: asanaDay(t.due_on), project: asanaText(t.project, 200), parent: asanaText(t.parent, 300),
+        url: /^https:\/\/app\.asana\.com\/[^\s]*$/.test(url) ? url : /^\d+$/.test(gid) ? `https://app.asana.com/0/0/${gid}` : '' };
+    });
+    return { updated: typeof data.updated === 'string' && !Number.isNaN(Date.parse(data.updated)) ? data.updated : null, tasks };
+  };
+  app.get('/api/asana/mine', (c) => {
+    only(c, false);
+    return c.json(asanaMine(), 200, { 'Cache-Control': 'no-store' });
+  });
+  // Read only: what the owner is to do today and the time she spent on each thing, for the card "Today's focus" of
+  // the Inbox (SYS-183). The server has no token of a time tracker and no Asana token and asks neither: an agent writes
+  // data/focus-today.json,
+  // {"updated": "<ISO time>", "date": "YYYY-MM-DD", "note", "items": [{"title", "why", "url", "source": "asana" |
+  // "memo" | "calendar", "spent_min", "matched": [..]}], "other": [{"task", "min"}], "tracked_min"}, and this route
+  // gives it. No file, a file that does not parse, or one of another shape gives no day (date null), and the page then
+  // hides the card. An item with no title is left out; minutes that are no number count as 0; the address is kept only
+  // when it is one of app.asana.com or a path of this server ("/inbox#memo-1739"), so the page never makes a link to
+  // another place. The owner only. The route writes nothing, and it is not among the reads of the ledger.
+  const focusPath = focusFile(dataDir);
+  const FOCUS_MAX = 50;
+  const FOCUS_NONE = { updated: null, date: null, note: '', items: [], other: [], tracked_min: 0 };
+  const focusMin = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(Math.round(v), 1440) : 0);
+  const focusUrl = (v) => {
+    const url = asanaText(v, 500);
+    return /^https:\/\/app\.asana\.com\/[^\s]*$/.test(url) || /^\/(?![\/\\])[^\s\\]*$/.test(url) ? url : '';
+  };
+  const focusToday = () => {
+    let data = null;
+    try { data = JSON.parse(readFileSync(focusPath, 'utf8')); } catch { /* no file yet, or a broken one */ }
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !asanaDay(data.date) || !Array.isArray(data.items)) return FOCUS_NONE;
+    const items = data.items.filter((t) => t && typeof t === 'object' && asanaText(t.title, 500)).slice(0, FOCUS_MAX).map((t) => ({
+      title: asanaText(t.title, 500), why: asanaText(t.why, 300), url: focusUrl(t.url),
+      source: ['asana', 'memo', 'calendar'].includes(t.source) ? t.source : '', spent_min: focusMin(t.spent_min),
+      matched: Array.isArray(t.matched) ? t.matched.map((m) => asanaText(m, 300)).filter(Boolean).slice(0, FOCUS_MAX) : [],
+    }));
+    const other = Array.isArray(data.other) ? data.other.filter((t) => t && typeof t === 'object' && asanaText(t.task, 300)).slice(0, FOCUS_MAX).map((t) => ({ task: asanaText(t.task, 300), min: focusMin(t.min) })) : [];
+    return { updated: typeof data.updated === 'string' && !Number.isNaN(Date.parse(data.updated)) ? data.updated : null, date: data.date, note: asanaText(data.note, 500), items, other, tracked_min: focusMin(data.tracked_min) };
+  };
+  app.get('/api/focus/today', (c) => {
+    only(c, false);
+    return c.json(focusToday(), 200, { 'Cache-Control': 'no-store' });
+  });
   // Read only: the events of one day of the calendar of the owner. ?date=YYYY-MM-DD; ?tz= the zone of that day
   // (default: the last zone of the browser, then that of this computer).
   let calendarCache = null; // { at, cals }
@@ -570,6 +647,30 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
     only(c, false);
     return c.json(agents.answer(b.name, b.key));
   });
+  // The pause switch of a desktop worker (memo pause --agent gpt, memo resume --agent gpt). The owner or the agent
+  // main only: `by` names who asks, as for the event log.
+  const workerSwitch = (c, b) => {
+    only(c, false);
+    if (b.by !== owner && b.by !== 'main') throw new MemoError(403, `Only ${owner} or main can pause or resume a worker.`);
+  };
+  app.post('/api/agent/pause', async (c) => {
+    const b = await body(c);
+    workerSwitch(c, b);
+    return c.json(agents.pauseWorker(b.name));
+  });
+  app.post('/api/agent/resume', async (c) => {
+    const b = await body(c);
+    workerSwitch(c, b);
+    return c.json(agents.resumeWorker(b.name, { clear: b.clear === true }));
+  });
+  app.post('/api/worker', async (c) => {
+    const b = await body(c);
+    only(c, false);
+    if (b.action === 'handoff') workerSwitch(c, b);
+    if (!['inbox', 'read', 'checkpoint', 'handoff'].includes(b.action)) throw new MemoError(400, 'Unknown worker action.');
+    const args = b.action === 'checkpoint' ? [b.id, b.state, b.text] : b.action === 'read' ? [b.id] : b.action === 'handoff' ? [b.thread] : [b.offset ?? 0];
+    return c.json(agents.workerAction(b.action, b.name, ...args));
+  });
   app.get('/api/list', (c) => {
     const to = c.req.query('to');
     only(c, to === LIAISON);
@@ -589,6 +690,7 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
   app.get('/api/news', (c) => {
     const who = c.req.query('for');
     only(c, who === LIAISON);
+    if (agents.isDesktop(who)) return c.json(agents.workerAction('inbox', who));
     const news = store.news(who);
     // No news: the agent keeps waiting (memo wait asks again in 30 seconds). News: it goes to work.
     agents.contact(who, { wait: !(news.to_you.length || news.results.length || news.noted.length) });
@@ -660,7 +762,7 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
   });
   // A file for a memo (PDF, Office, or text). The name of the file on the computer of the owner is in ?name=.
   // A body over the limit stops early, so a large upload does not fill the memory.
-  const fileLimit = bodyLimit({ maxSize: FILE_MAX_BYTES, onError: (c) => c.json({ error: 'A file must be 20 MB or smaller.' }, 413) });
+  const fileLimit = bodyLimit({ maxSize: FILE_MAX_BYTES, onError: (c) => c.json({ error: `A file must be ${FILE_MAX_LABEL} or smaller.` }, 413) });
   app.post('/api/file', fileLimit, async (c) => {
     only(c, false);
     return c.json(files.save(await c.req.arrayBuffer(), c.req.query('name') || ''));

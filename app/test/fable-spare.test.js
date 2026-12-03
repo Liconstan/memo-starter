@@ -89,6 +89,27 @@ test('not twice for the same window, also after a restart of the server; the nex
   again.db.close();
 });
 
+test('the same reset with other milliseconds at each fetch is the same window: one memo', () => {
+  // The figures of Nov 20: 17:59:59.909Z, then .684Z, then .822Z, and three memos went for one window.
+  const path = join(mkdtempSync(join(tmpdir(), 'memo-fable-spare-')), 'memo.db');
+  const first = setup({ path, resets_at: '2026-11-06T17:59:59.909Z' });
+  assert.equal(first.job.run().length, 1);
+  first.later(5 * 60000);
+  first.figures.main.resets_at = '2026-11-06T17:59:59.684Z';
+  assert.equal(first.job.run().length, 0, 'the next fetch, 225 milliseconds earlier');
+  first.later(5 * 60000);
+  first.figures.main.resets_at = '2026-11-06T18:00:00.021Z';
+  assert.equal(first.job.run().length, 0, 'over the hour, 112 milliseconds later');
+  assert.equal(first.store.list('main').length, 1);
+  assert.equal(first.db.prepare('SELECT COUNT(*) AS n FROM fable_spare').get().n, 1);
+  first.db.close();
+  // After a restart, the row with the milliseconds of the first fetch still stands for the window.
+  const again = setup({ path, resets_at: '2026-11-06T17:59:59.822Z' });
+  assert.equal(again.job.run().length, 0);
+  assert.equal(again.store.list('main').length, 1);
+  again.db.close();
+});
+
 test('nothing goes when the figures are stale', () => {
   const { store, job, figures, later } = setup();
   figures.at = new Date(Date.parse('2026-11-06T12:00:00Z') - 21 * 60000).toISOString(); // the last good figures are from 21 minutes ago

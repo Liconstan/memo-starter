@@ -6,10 +6,13 @@ import { WINDOW_MS, FABLE_SPARE_ABOVE, FRESH_MS, headroom, resetWithin } from '.
 // memo goes when the Fable headroom (ui/pacing.js) is above plus 30 points, the Fable reset is within 24 hours, and
 // the figures are under 20 minutes old. One memo per Fable window: the window is known by its resets_at, and the
 // fable_spare table keeps one row per agent and window, so a restart of the server does not send the memo again.
+// The usage figures give the same reset with other milliseconds at each fetch (17:59:59.909Z, then 17:59:59.684Z), so
+// two reset times less than an hour apart are the same window. Fable windows are a week apart.
 // The job follows src/handover.js: one pass each minute, the memo through the store, and a nudge for an agent that
 // sits idle at its prompt.
 export const FABLE_SPARE_EVERY_MS = 60000;
 export const RESET_WITHIN_MS = 24 * 60 * 60 * 1000;
+export const SAME_WINDOW_MS = 60 * 60 * 1000;
 
 // The text of the memo. points: the rounded headroom. when: the reset, in local time.
 export function fableSpareText(points, when) {
@@ -22,7 +25,9 @@ export function createFableSpare({ db, store, owner, agents, arrived = () => {},
   // The figures of an account when they are recent. A failed fetch keeps the last good figures with their time (at).
   const fresh = (u) => (u && u.at && now().getTime() - Date.parse(u.at) < FRESH_MS ? u : null);
   const clock = (iso) => new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(Date.parse(iso)));
-  const sent = (agent, resetsAt) => Boolean(db.prepare('SELECT 1 FROM fable_spare WHERE agent = ? AND resets_at = ?').get(agent, resetsAt));
+  // The rows keep the reset time as the figures gave it, so the check compares the times and not the text.
+  const sent = (agent, resetsAt) => db.prepare('SELECT resets_at FROM fable_spare WHERE agent = ?').all(agent)
+    .some((r) => Math.abs(Date.parse(r.resets_at) - Date.parse(resetsAt)) < SAME_WINDOW_MS);
 
   // One pass: gives the memos it sent, [{ agent, points, resets_at, memo }].
   function run() {

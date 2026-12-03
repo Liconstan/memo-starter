@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoError } from './memos.js';
-import { FILE_MAX_BYTES, FILE_NAME, HEIF_TYPES, extension, safeFileName } from '../ui/attach.js';
+import { FILE_MAX_BYTES, FILE_MAX_LABEL, FILE_NAME, HEIF_TYPES, extension, safeFileName } from '../ui/attach.js';
 
 const TEXT = 'text/plain; charset=utf-8';
 // The browser gets only these types. A text file is always plain text, so it never runs as a page.
@@ -12,12 +12,12 @@ const TYPES = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  csv: TEXT, txt: TEXT, md: TEXT, json: TEXT, html: TEXT, htm: TEXT,
+  csv: TEXT, txt: TEXT, md: TEXT, json: TEXT, jsonl: TEXT, ndjson: TEXT, html: TEXT, htm: TEXT,
   heic: 'image/heic', heif: 'image/heif',
 };
 const OFFICE = ['docx', 'xlsx', 'pptx'];
-const PLAIN = ['csv', 'txt', 'md', 'json', 'html', 'htm'];
-const REFUSED = 'The file must be a PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, HTML, or HEIC/HEIF file.';
+const PLAIN = ['csv', 'txt', 'md', 'json', 'jsonl', 'ndjson', 'html', 'htm'];
+const REFUSED = 'The file must be a PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, JSON Lines, HTML, or HEIC/HEIF file.';
 // A HEIF file starts with an ftyp box: bytes 4 to 8 are "ftyp", and bytes 8 to 12 are the brand.
 const HEIC_BRANDS = ['heic', 'heix', 'hevc', 'heim', 'heis'];
 const HEIF_BRANDS = ['mif1', 'msf1'];
@@ -54,7 +54,7 @@ export function createFiles(dir) {
   const meta = (name) => join(dir, `${name}.json`);
   function save(bytes, original) {
     const b = Buffer.from(bytes);
-    if (b.length > FILE_MAX_BYTES) throw new MemoError(400, 'A file must be 20 MB or smaller.');
+    if (b.length > FILE_MAX_BYTES) throw new MemoError(400, `A file must be ${FILE_MAX_LABEL} or smaller.`);
     if (!b.length) throw new MemoError(400, 'The file is empty.');
     const ext = kind(b, extension(original));
     if (!ext) throw new MemoError(400, REFUSED);

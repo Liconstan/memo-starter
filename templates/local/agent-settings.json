@@ -69,5 +69,15 @@
 
       "mcp__claude_ai_Granola__sign_out"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__claude_ai_Gmail__(create|update)_draft|mcp__claude_ai_Slack__slack_send_message_draft",
+        "hooks": [
+          { "type": "command", "command": "python3 -I [MEMO_APP_PATH]/scripts/draft_lint_hook.py" }
+        ]
+      }
+    ]
   }
 }

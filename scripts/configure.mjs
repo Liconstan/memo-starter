@@ -19,6 +19,7 @@
 //                                      that nobody changed.
 // The vault template: --vault-template <folder>, or MEMO_VAULT_TEMPLATE, or ../second-brain-starter/vault next to this
 // kit (the README clones the two repositories side by side).
+//   my-setup/WHERE-EVERYTHING-LIVES.md  the map of the whole setup, with your folders and names.
 //   my-setup/launchd/*.plist           from templates/launchd/, to copy to ~/Library/LaunchAgents (README, steps 6 and 13).
 //   my-setup/README.md                 the README with your names and addresses filled in.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -118,6 +119,7 @@ export function templates() {
   if (vt) for (const rel of walk(vt)) out.push({ from: relative(KIT, join(vt, rel)), root: 'vault', dest: destName(rel), mode: 'managed' });
   for (const rel of walk(join(KIT, 'templates', 'launchd'))) out.push({ from: join('templates', 'launchd', rel), root: 'out', dest: join('launchd', rel), mode: 'generated' });
   out.push({ from: 'README.md', root: 'out', dest: 'README.md', mode: 'generated' });
+  out.push({ from: 'WHERE-EVERYTHING-LIVES.md', root: 'out', dest: 'WHERE-EVERYTHING-LIVES.md', mode: 'generated' });
   out.push({ from: join('app', 'docs', 'gpt-desktop.md'), root: 'out', dest: 'gpt-desktop.md', mode: 'generated' });
   return out;
 }

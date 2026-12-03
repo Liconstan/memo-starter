@@ -4,7 +4,7 @@
 // The feeling comes only from signals the server already gives in GET /api/agents (src/agents.js and the counts of
 // src/memos.js): the activity, the blocked state, the usage figures of the account, the open memos to and from the
 // agent, the helpers, and the replies of the owner to the memos of the agent in the last day. Nothing is guessed.
-import { stateWord } from './agentstate.js';
+import { stateWord, staleIdle, READING } from './agentstate.js';
 import { FRESH_MS } from './pacing.js';
 import { ughReason, daysWaited } from './filter.js';
 
@@ -65,6 +65,32 @@ export function atSpendLimit(usage) {
   return Object.values(credits).some((c) => c && c.hasCredits === false && c.unlimited !== true);
 }
 
+// Energy is the product of the session and weekly fractions remaining. Fable is deliberately separate.
+// Unknown, stale, or already-reset readings must not be represented as a full or empty account.
+function freshLeft(usage, window, now) {
+  const at = Date.parse(usage?.at ?? '');
+  const age = ms(now) - at;
+  const value = window?.percent;
+  const reset = Date.parse(window?.resets_at ?? '');
+  if (!Number.isFinite(at) || age < 0 || age > FRESH_MS || value == null || value === '' || !Number.isFinite(Number(value)) || (!Number.isNaN(reset) && reset < ms(now))) return null;
+  return Math.max(0, Math.min(100, 100 - Number(value)));
+}
+export function petEnergy(usage, now = new Date()) {
+  const windows = Array.isArray(usage?.windows) ? usage.windows : [];
+  const session = usage?.session || windows.find((w) => /session|primary/i.test(`${w.label || ''} ${w.key || ''}`));
+  const week = usage?.week || windows.find((w) => /week|secondary/i.test(`${w.label || ''} ${w.key || ''}`));
+  const s = freshLeft(usage, session, now), w = freshLeft(usage, week, now);
+  if (s === null || w === null) return null;
+  const score = s * w / 100;
+  const level = score > 60 ? 'fresh' : score > 30 ? 'steady' : score > 10 ? 'tired' : 'exhausted';
+  return { score, level, session: s, week: w };
+}
+export function petAura(usage, now = new Date()) {
+  const model = Array.isArray(usage?.models) ? usage.models.find((m) => /^fable\b/i.test(String(m.name || ''))) : null;
+  const left = freshLeft(usage, model, now);
+  return left === null ? null : left / 100;
+}
+
 // The thanks of the owner: among the replies to the memos of the agent (agent.replies, the last day), the newest
 // in the last HAPPY_MS whose text has a word of THANKS. { id, text } or null.
 export function recentThanks(agent, now = new Date()) {
@@ -99,10 +125,13 @@ export function feelingOf(agent, { now = new Date() } = {}) {
   const failed = helpers.find((h) => h.failed);
   if (failed) return made('upset', `a helper failed: ${failed.label}`);
 
-  // Tired: the account above TIRED_AT percent in a window, or at a spend limit.
+  // A helper working means the agent is busy even if its own prompt is idle or energy is low.
+  if (word === 'Idle' && running.length && running.length < OVERLOADED_HELPERS && openTo < OVERLOADED_MEMOS) return made('working', `${plural(running.length, 'helper')} working`);
+
+  // Fable does not determine tiredness: its remaining allowance controls the aura instead.
   if (atSpendLimit(a.usage)) return made('tired', 'at a spend limit');
-  const used = mostUsed(a.usage, now);
-  if (used && used.percent >= TIRED_AT) return made('tired', used.percent >= 95 ? `account at its limit, ${used.name} at ${used.percent} percent` : `account at ${used.percent} percent (${used.name})`);
+  const energy = petEnergy(a.usage, now);
+  if (energy && (energy.level === 'tired' || energy.level === 'exhausted')) return made('tired', `${energy.level}: ${Math.round(energy.score)}% energy (${Math.round(energy.session)}% session × ${Math.round(energy.week)}% week)`);
 
   // Overloaded: many open memos to it, or several helpers at once.
   if (openTo >= OVERLOADED_MEMOS) return made('overloaded', `${openTo} memos wait on it`);
@@ -112,7 +141,7 @@ export function feelingOf(agent, { now = new Date() } = {}) {
   if (word === 'Idle' && openFrom >= 1) return made('waiting', `${plural(openFrom, 'memo')} from it ${openFrom === 1 ? 'waits' : 'wait'} on you`);
 
   // Working: in a turn, or wrapping up; a short agent for a few minutes after a run.
-  if (word === 'Working') return made('working', String(a.status || '').trim() || 'in a turn');
+  if (word === 'Working') return made('working', staleIdle(a) ? READING : String(a.status || '').trim() || 'in a turn');
   if (word === 'Stopping') return made('working', 'wrapping up with a recap');
   if (a.kind === 'short') {
     const last = Date.parse(a.updated ?? '');

@@ -1,5 +1,5 @@
 // Code that the two Memo pages share. All text goes into the page as text nodes, never as markup.
-import { MAX_BYTES, MAX_SIDE, sendsAsIs, fit, withImage, imageNames, ACCEPT, FILE_MAX_BYTES, FILE_TYPES, HEIF_TYPES, extension, withFile,
+import { MAX_BYTES, MAX_SIDE, sendsAsIs, fit, withImage, imageNames, ACCEPT, FILE_MAX_BYTES, FILE_MAX_LABEL, FILE_TYPES, HEIF_TYPES, extension, withFile,
   VIDEO_MAX_BYTES, VIDEO_TYPES, withVideo, expiryWords, clock } from '/ui/attach.js';
 import { paperclip } from '/ui/markdown.js';
 import { openLightbox } from '/ui/lightbox.js';
@@ -242,8 +242,8 @@ export async function uploadImage(file) {
 
 // Stores one other file (PDF, Office, or text) in Memo and gives { name, original }.
 export async function uploadFile(file) {
-  if (!FILE_TYPES.includes(extension(file.name))) throw new Error(`Memo cannot store "${file.name}". Attach an image, or a PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, HTML, or HEIC/HEIF file.`);
-  if (file.size > FILE_MAX_BYTES) throw new Error(`"${file.name}" is larger than 20 MB.`);
+  if (!FILE_TYPES.includes(extension(file.name))) throw new Error(`Memo cannot store "${file.name}". Attach an image, or a PDF, Word, Excel, PowerPoint, CSV, text, Markdown, JSON, JSON Lines, HTML, or HEIC/HEIF file.`);
+  if (file.size > FILE_MAX_BYTES) throw new Error(`"${file.name}" is larger than ${FILE_MAX_LABEL}.`);
   const r = await fetch(`/api/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: `Bearer ${readToken()}` }, body: file });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `The file was not stored (status ${r.status}).`);
@@ -289,7 +289,7 @@ async function imageOrFile(file) {
 export function attach(area, thumbs, onBusy = () => {}) {
   const input = el('input', { type: 'file', accept: ACCEPT, multiple: true, hidden: true });
   // A small paperclip icon at the right of the field (.attach in common.css).
-  const label = el('label', { className: 'attach', title: 'Attach a file, image or video (PDF, Office, CSV, text, Markdown, JSON, HTML, HEIC; 20 MB at most; a video of 500 MB at most, kept 48 hours). You can also paste or drop it on the field.' }, paperclip('attach-icon'), input);
+  const label = el('label', { className: 'attach', title: `Attach a file, image or video (PDF, Office, CSV, text, Markdown, JSON, JSON Lines, HTML, HEIC; ${FILE_MAX_LABEL} at most; a video of 500 MB at most, kept 48 hours). You can also paste or drop it on the field.` }, paperclip('attach-icon'), input);
   label.setAttribute('aria-label', 'Attach a file or image');
   // The field and the icon go into one box, so that the icon can be inside the field.
   const box = el('div', { className: 'field' });

@@ -7,7 +7,7 @@ import { el, button, age } from './common.js';
 export function blockedView(agent, run) {
   const b = agent.blocked;
   const parts = [el('p', { className: 'blocked' }, b.reason === 'sign-in'
-    ? `Blocked since ${age(b.since)}: Claude needs a new sign-in. On the Mac, in Terminal: tmux attach -t memo-${agent.name}, then type /login.`
+    ? `Blocked since ${age(b.since)}: Claude needs a new sign-in. On the Mac, in the Terminal app: tmux attach -t memo-${agent.name}, then type /login.`
     : `Blocked since ${age(b.since)}: it waits for your answer to this question.`)];
   if (b.prompt) parts.push(el('pre', { className: 'prompt' }, b.prompt));
   if (b.reason === 'permission') {

@@ -108,6 +108,23 @@ a { color: var(--accent); }
 .pet-pic { display: inline-grid; place-items: center; flex: none; width: var(--pet, 2rem); height: var(--pet, 2rem); color: var(--dim); }
 .pet-pic svg, .pet-pic img { width: 100%; height: 100%; display: block; overflow: visible; }
 .pet-pic img { object-fit: contain; border-radius: 30%; }
+.pet-options { margin: 0 0 .8rem; color: var(--dim); font-size: .85rem; }
+.pet-options summary { cursor: pointer; font-weight: 600; }
+.pet-options-row { display: flex; flex-wrap: wrap; gap: .8rem; }
+.pet-options-row label { display: inline-flex; align-items: center; gap: .35rem; }
+.pet-aura { position: relative; isolation: isolate; }
+.pet-aura::before { content: ''; position: absolute; z-index: -1; inset: -14%; border-radius: 50%; opacity: var(--aura, 0); pointer-events: none; }
+.aura-glow::before { background: radial-gradient(circle, #ffd278 0%, #ffc75a99 35%, transparent 72%); }
+.aura-halo::before { inset: -12% 8% 68%; border: 3px solid #e9af31; box-shadow: 0 0 .6rem #ffcb56; }
+.aura-ring::before { inset: -5%; border: 3px solid #b29aff; box-shadow: 0 0 .35rem #b29aff; }
+.aura-stars::before { content: '✦ · ✦'; inset: -22% -28% auto; color: #e8ae27; font-size: .8rem; text-align: center; }
+.aura-rainbow::before { background: conic-gradient(#ffb7b7, #ffdb91, #c9ebaf, #addcf2, #d5b7ee, #ffb7b7); filter: blur(.45rem); }
+.aura-moon::before { content: '☾'; inset: -18% -15% auto auto; color: #9b96ee; font-size: 1.1rem; }
+.aura-hearts::before { content: '♥ · ♥'; inset: -20% -30% auto; color: #e77a9c; font-size: .8rem; text-align: center; }
+.aura-sparkle::before { content: '✧ ✨ ✧'; inset: -22% -40% auto; color: #e6a52a; font-size: .7rem; text-align: center; }
+.aura-none::before { display: none; }
+.pet.energy-exhausted .pet-pic { filter: saturate(.7); }
+.pet.energy-tired .pet-pic { filter: saturate(.9); }
 .pet .feeling { font-size: .78rem; font-weight: 600; color: var(--dim); white-space: nowrap; }
 .pet.working .feeling { color: var(--good-ink); }
 .pet.upset .feeling, .pet.overloaded .feeling { color: var(--hi-ink); }
@@ -217,6 +234,7 @@ a { color: var(--accent); }
 .pet.still.peeve .pet-pic img, .pet.still.darkness .pet-pic img { animation: none; }
 /* The <picture> around the <img> (ui/petview.js picOrDrawing) takes no box of its own. */
 .pet-pic picture { display: contents; }
+.pet.graphics-still.graphics-still.graphics-still .pet-pic img, .pet.graphics-still.graphics-still.graphics-still .pet-art, .pet.graphics-still.graphics-still.graphics-still .pet-art *, .pet.graphics-still.graphics-still.graphics-still .pet-over * { animation: none; }
 /* An animated picture (a .webp or a .gif, class "animated") moves by itself: no movement and no pose from the rules
    above, which would fight the movement of the file. !important, since those rules name the pet and its manner and
    are more specific. The overlay of the extras (.pet-over) is not touched. With reduced motion the browser shows the
@@ -226,7 +244,8 @@ a { color: var(--accent); }
   .pet .pet-pic img, .pet .pet-over * { animation: none !important; }
   .pet-over .huff, .pet-over .bubble { opacity: 1; }
 }
-/* In a row of the queue the pet is alone in the impact cell; its size says the impact (sizeOf, 1 to 5). */
+/* In a row of the queue the pet is alone in the impact cell; its size says the impact (sizeOf, 1 to 5): 1.9rem to
+   3.9rem wide (ui/petview.js rowPet), in a cell of 9.5rem. */
 .memo.brief .cell.impact .pet.row { margin-left: .1rem; }
 /* The head of a card of the agent strip and of the Agents page: the pet before the name. */
 .agent-head .pet { gap: 0; }
@@ -587,8 +606,13 @@ button.sent::after { content: ""; position: absolute; left: calc(50% - .2rem); t
 .waits li .id { color: var(--dim); font-size: .85em; }
 .waits p { margin: .1rem 0 0; }
 .sub.waits { margin-top: .15rem; }
-/* The line under the reply field of a memo: Saving…, Draft saved, or Draft kept on this device. */
-.draft-hint { margin: -.3rem 0 .2rem; font-size: .78rem; }
+/* The hint of the reply field of a memo: Saving…, Draft saved, or Draft kept on this device. It lies over the bottom
+   right corner of the field, left of the paperclip, and is never taken out of the page, so no state of it changes
+   the height or the width of anything and the Reply button stays where it is (memo 2072). The field keeps room at
+   its bottom, so the last line she types is not under the hint. */
+.field.hinted textarea { padding-bottom: 1.35rem; }
+.draft-hint { position: absolute; right: 2.5rem; bottom: .3rem; max-width: calc(100% - 3.4rem); margin: 0; padding: .1rem .3rem; border-radius: .3rem; background: var(--panel); font-size: .72rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.draft-hint.off { visibility: hidden; }
 #later-toggle { width: 100%; justify-content: space-between; text-align: left; color: var(--dim); font-size: .9rem; background: none; }
 .later-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .5rem 0; border-top: 1px solid var(--line); }
 .later-row .line { flex: 1 1 10rem; min-width: 0; font-size: .92rem; overflow-wrap: anywhere; }
@@ -705,6 +729,8 @@ details summary { cursor: pointer; color: var(--dim); font-size: .9rem; }
   .memo.brief .cell.title { grid-column: 2; grid-row: 1; }
   .memo.brief .cell.due, .memo.brief .cell.impact { grid-column: 2; }
   .memo.brief .cell.impact { display: flex; align-items: center; gap: .4rem; }
+  /* The pet of a row has a line of its own here, so it is four fifths of its width on a wide screen (1.5 to 3.1rem). */
+  .memo.brief .cell.impact .pet-pic { width: calc(var(--pet, 2rem) * .8); height: calc(var(--pet, 2rem) * .8); }
   .row { gap: .35rem; }
   .row button { padding: .5rem .55rem; }
   /* The agent strip is one column, each card one line (its head, a button) until a tap opens it. */
@@ -1137,6 +1163,53 @@ a.qa:hover, button.qa:hover { background: var(--soft); color: var(--soft-ink); }
   .app.inbox .agent-card:has(.agent-body[hidden]) .agent-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
+/* The widget "Asana: due next" of the Inbox (memo 1623): a small card of the side column, over Today. A row for
+   each task: its name (a link to Asana), when it is due in words, and the project in small dim words. An overdue
+   task says so in words; the color only adds to that. The colors are the variables of the two themes. */
+.asana-card .card-head { margin-bottom: .45rem; }
+.asana-card .card-head h2 { font-size: 1.1rem; }
+.asana-list { margin: 0 0 .45rem; padding: 0; list-style: none; }
+.asana-task { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; padding: .28rem 0; border-top: 1px solid var(--line); font-size: .9rem; line-height: 1.3; }
+.asana-task:first-child { border-top: 0; }
+.asana-name { flex: 1 1 9rem; min-width: 0; color: var(--ink); overflow-wrap: anywhere; text-decoration: none; }
+a.asana-name:hover { color: var(--accent); text-decoration: underline; }
+a.asana-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .25rem; }
+.asana-due { flex: none; color: var(--dim); font-size: .82rem; white-space: nowrap; }
+.asana-due.today { color: var(--ink); font-weight: 600; }
+.asana-due.late { color: var(--hi-ink); font-weight: 600; }
+.asana-from { flex-basis: 100%; color: var(--dim); font-size: .74rem; overflow-wrap: anywhere; }
+.asana-card p { margin: 0 0 .3rem; }
+.asana-count, .asana-updated { font-size: .78rem; }
+.asana-card .asana-updated { margin-bottom: 0; }
+
+/* The card "Today's focus" of the Inbox (SYS-183): a small card of the side column, over "Asana: due next". A row for
+   each thing of today: its title (a link when it has an address), the time the time tracker tracked on it in words, a thin
+   bar against the largest row (the words say the same), and the reason in small dim words. Then the other tracked
+   time, with its tasks behind a <details>. The colors are the variables of the two themes. */
+.focus-card .card-head { margin-bottom: .45rem; }
+.focus-card .card-head h2 { font-size: 1.1rem; }
+.focus-list, .focus-other-list { margin: 0 0 .45rem; padding: 0; list-style: none; }
+.focus-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; padding: .32rem 0; border-top: 1px solid var(--line); font-size: .9rem; line-height: 1.3; }
+.focus-item:first-child { border-top: 0; }
+.focus-name { flex: 1 1 9rem; min-width: 0; color: var(--ink); overflow-wrap: anywhere; text-decoration: none; }
+a.focus-name:hover { color: var(--accent); text-decoration: underline; }
+a.focus-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .25rem; }
+.focus-time { flex: none; color: var(--ink); font-size: .82rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-time.none { color: var(--dim); font-weight: 400; }
+.focus-bar { flex: 0 0 100%; height: .25rem; margin: .22rem 0 .12rem; border-radius: .25rem; background: var(--line); overflow: hidden; }
+.focus-fill { display: block; width: var(--pct, 0%); height: 100%; border-radius: inherit; background: var(--accent); }
+.focus-why { flex-basis: 100%; color: var(--dim); font-size: .74rem; overflow-wrap: anywhere; }
+.focus-card p { margin: 0 0 .3rem; }
+.focus-note, .focus-other, .focus-from { font-size: .78rem; }
+details.focus-other { margin: 0 0 .3rem; color: var(--dim); }
+.focus-other summary { cursor: pointer; }
+.focus-other summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .25rem; }
+.focus-other-list { margin: .25rem 0 0; }
+.focus-other-list li { display: flex; align-items: baseline; gap: .5rem; padding: .12rem 0; }
+.focus-other-task { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.focus-other-time { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-card .focus-from { margin-bottom: 0; }
+
 /* Memo 1513. ADHD mode, a button next to the capture field (ui/filter.js, ui/inbox.html). On: the Inbox as it is.
    Off (html.adhd-off): only the capture field, the three memos of the highest priority, and the button; the rest is
    not on the page (display: none, so a screen reader does not find it either), not folded. The button shows at each
@@ -1149,18 +1222,21 @@ html.adhd-off:not(.mv-side) .app.inbox { grid-template-columns: minmax(0, 1fr); 
 /* Memo 1536: the page is never narrower with the mode off. It keeps its width (and has the room of the side bar
    when that is not picked), the agents stay on one row, and the picked widgets of the side column keep their
    column at the right. The list takes the whole width only when no widget of the side column shows. */
-html.adhd-off:not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .columns { grid-template-columns: minmax(0, 1fr); }
+html.adhd-off:not(.mv-focus):not(.mv-asana):not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .columns { grid-template-columns: minmax(0, 1fr); }
 html.adhd-off .app.inbox :is(#later, #count, .view-select, #filter, #thead, #answered-list, #scheduled-list, .tick) { display: none !important; }
 /* With the top 3 memos turned off on a wide window, the widgets of the side column stay in their own column. */
-@media (min-width: 86.01rem) { html.adhd-off:not(.mv-top3) .app.inbox .col-side { grid-column: 2; } }
+@media (min-width: 86.01rem) { html.adhd-off:not(.mv-top3):not(.mv-allmemos) .app.inbox .col-side { grid-column: 2; } }
 /* Memo 1531. The minimal view: with ADHD mode off, a widget shows only when she picked it in the settings (Quick
    Access, Layout; ui/filter.js MINIMAL_WIDGETS). The page has the class mv-<key> for each picked widget; one rule for
    each widget takes it off the page when its class is not there. "Top 3 memos" is picked until she turns it off. The
    picked widgets of the side column stay in their column at the right of the memos (memo 1536). */
-html.adhd-off:not(.mv-top3) .app.inbox .col-main { display: none !important; }
+/* Memo 1768: the list shows for "Top 3 memos" and for "All memos" (the whole list, in the order of the Inbox). */
+html.adhd-off:not(.mv-top3):not(.mv-allmemos) .app.inbox .col-main { display: none !important; }
 html.adhd-off:not(.mv-hero) .app.inbox .hero { display: none !important; }
 html.adhd-off:not(.mv-meeting) .app.inbox .meeting-panel { display: none !important; }
 html.adhd-off:not(.mv-agents) .app.inbox :is(.agent-strip, #agent-live) { display: none !important; }
+html.adhd-off:not(.mv-focus) .app.inbox .focus-card { display: none !important; }
+html.adhd-off:not(.mv-asana) .app.inbox .asana-card { display: none !important; }
 html.adhd-off:not(.mv-suggest) .app.inbox #skill-suggest { display: none !important; }
 html.adhd-off:not(.mv-today) .app.inbox .today { display: none !important; }
 /* While she has the settings open, the card that holds them stays, also when she unticks its own box. */
@@ -1168,7 +1244,7 @@ html.adhd-off:not(.mv-quick):not(.mv-editing) .app.inbox #quick-access { display
 html.adhd-off:not(.mv-keys) .app.inbox .keys { display: none !important; }
 html.adhd-off:not(.mv-side) .app.inbox .side { display: none !important; }
 html.adhd-off:not(.mv-refresh) .app.inbox .top .refresh { display: none !important; }
-html.adhd-off:not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .col-side { display: none !important; }
+html.adhd-off:not(.mv-focus):not(.mv-asana):not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .col-side { display: none !important; }
 /* The settings of the minimal view, in the Quick Access card: a box with words for each widget. */
 .mv-set { margin: .7rem 0 0; padding: .5rem .8rem .7rem; border: 1px solid var(--line); border-radius: .75rem; min-width: 0; }
 .mv-set legend { padding: 0 .35rem; font-weight: 600; font-size: .92rem; }

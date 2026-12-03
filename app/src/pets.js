@@ -24,6 +24,7 @@ const FILE = new RegExp(`^([a-z][a-z0-9-]{0,40}?)(?:-(${FEELINGS.join('|')}))?\\
 const extOf = (file) => (/\.([^.]+)$/.exec(file)?.[1] || '').toLowerCase();
 export const isAnimated = (file) => ANIMATED.includes(extOf(String(file)));
 export const defaultPetsDir = () => join(homedir(), 'memo-pets');
+const christmasMonth = new Intl.DateTimeFormat('en-US', { timeZone: process.env.MEMO_TZ || undefined, month: 'numeric' });
 
 export function createPetArt({ dir = defaultPetsDir(), now = () => new Date() } = {}) {
   let listed = -Infinity;
@@ -36,16 +37,25 @@ export function createPetArt({ dir = defaultPetsDir(), now = () => new Date() } 
     if (t - listed < LIST_MS) return files;
     listed = t;
     const byStem = new Map();
+    const christmas = new Map();
+    function add(grouped, file, relative = file) {
+      const m = FILE.exec(file);
+      if (!m) return;
+      const stem = m[2] ? `${m[1]}-${m[2].toLowerCase()}` : m[1];
+      grouped.set(stem, [...(grouped.get(stem) || []), relative]);
+    }
     let names = [];
     try { names = existsSync(dir) ? readdirSync(dir) : []; } catch { names = []; }
-    for (const file of names) {
-      const m = FILE.exec(file);
-      if (!m) continue;
-      const stem = m[2] ? `${m[1]}-${m[2].toLowerCase()}` : m[1];
-      byStem.set(stem, [...(byStem.get(stem) || []), file]);
+    for (const file of names) add(byStem, file);
+    if (christmasMonth.format(new Date(t)) === '12') {
+      const relativeDir = join('seasonal', 'christmas');
+      try {
+        for (const file of readdirSync(join(dir, relativeDir))) add(christmas, file, join(relativeDir, file));
+      } catch { /* Missing seasonal art leaves the regular set in place. */ }
     }
     const next = new Map();
-    for (const [stem, group] of byStem) {
+    for (const stem of new Set([...byStem.keys(), ...christmas.keys()])) {
+      const group = christmas.get(stem) || byStem.get(stem);
       group.sort((a, b) => ORDER.indexOf(extOf(a)) - ORDER.indexOf(extOf(b)) || (a < b ? -1 : 1));
       next.set(stem, { file: group[0], still: group.find((f) => !isAnimated(f)) || null });
     }

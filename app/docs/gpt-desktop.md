@@ -48,6 +48,39 @@ Copy `charters/gpt.md` to `local/charters/gpt.md` and change it for your work. R
 - Run only one worker for `gpt`. There is no claim lock.
 - Permissions, confirmations and billing follow the desktop app. Memo grants none and adds no API key.
 - Stop or pause the worker in the desktop app. Remove `desktopThread` and restart Memo to stop new wakeups.
+- Only one task may be marked working. This is no ownership lock between processes, so do not share the worker identity
+  between chats.
+- Pause switch. `memo pause --agent gpt` (add `--as main` for the agent main; the owner or main only) stops the wakeups
+  and the alarm; the flag is in SQLite and the Agents page shows "Paused". `memo resume --agent gpt` sends the pending
+  events as one message. Stop the active turn in the desktop app if needed: Memo cannot end a chat that another app hosts.
+- Stall alarm. A wakeup counts as picked up on an explicit inbox read (`memo worker inbox`, or the older `memo wait`)
+  after its queue time; a status update does not count. The 30-second scan checks this with no model call. A wakeup not
+  picked up for 15 minutes gives one memo to `main` with the pending memo ids; after 60 minutes the owner gets one memo
+  with the step: open the worker's chat in the Codex app and type "Resume. Process the gpt queue now." One alarm of each
+  level per stall; contact ends the stall and closes the owner's memo.
+- One outstanding wakeup. While a queued wakeup is not picked up, no other message is queued. New events wait as
+  `pending` and go as one message after the next contact, so a chat that was closed for days gets one wakeup, not a
+  burst. `memo resume --agent gpt --clear` gives up on the outstanding wakeup and sends the pending events now.
+
+## Pickup, checkpoints and context handoff
+
+`memo pause --agent gpt` holds dispatch and stall alerts until a resume. It cannot take back a message the desktop app
+already accepted. While paused, `memo wait` and the compact `memo worker inbox --as gpt` both return an empty paused
+answer, and the server refuses work claims. A plain `memo status` does not acknowledge a wakeup; an explicit inbox read
+acknowledges receipt, not completion.
+
+The inbox returns up to 20 summaries per category, with counts and `next_offset`. `memo worker read ID --as gpt` loads
+one memo and its saved checkpoint. The checkpoint states are working, ready, blocked and done. A working task holds
+back further wakeups, and a checkpoint older than 15 minutes shows as `progress_stale` in the worker status. It is not
+retried by itself: a stalled browser action may already have had an effect. A blocked task is not dispatched again
+until its text changes.
+
+After eight task starts, or 24 hours since the first start, `context_due` blocks new claims and dispatch. This is a
+guard on the amount of work, not a reading of tokens. Save the checkpoints, pause, and bind a fresh desktop chat that
+you opened and checked with `memo worker handoff UUID --as gpt`. The binding stays paused, survives a server restart
+and keeps the checkpoints of each task. It never creates a chat or starts a worker. Do not copy the old transcript
+into the new chat: load the charter, the compact inbox and the checkpoint of the chosen task. A resume needs your
+explicit go-ahead.
 
 ## First test
 

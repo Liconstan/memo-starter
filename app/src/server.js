@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createStore, SERVER_ACTOR } from './memos.js';
 import { createAgents, loadConfig, realTmux } from './agents.js';
+import { fixesPaths } from './memory-fixes.js';
 import { createApp, fetchCalendar, calendarOwner, pageCalendars, envCalendars } from './app.js';
 import { createImages } from './images.js';
 import { createFiles } from './files.js';
@@ -26,6 +27,8 @@ import { createFableSpare } from './fable-spare.js';
 import { createFollowups, followupsOn, followupDelay, followupDomain } from './followups.js';
 import { homedir } from 'node:os';
 import { blockText } from './block-text.js';
+// The names the pages show for the agents (memo 1408): the words for the owner say Peeve, the ids stay main.
+import { displayName } from '../ui/agentstate.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { MEMO_TOKEN: token, MEMO_LIAISON_TOKEN: liaisonToken } = process.env;
@@ -60,8 +63,10 @@ const store = createStore(db, {
 // The usage of the Claude account of each long agent (session, week, Fable), from `claude -p /usage` each 5 minutes.
 const usage = createUsage({ config });
 const codexUsage = config.some(a => a.runtime === 'codex-desktop') ? createCodexUsage() : null;
-const desktop = createDesktopDispatch({ db, config, root, owner });
-const agents = createAgents({ db, config, root, owner, tmux: realTmux(), counts: store.counts, desktop,
+// store and arrived: for the stall alarm, a memo to main and then to the owner when a queued wakeup is not picked up.
+const desktop = createDesktopDispatch({ db, config, root, owner, store, arrived: (name) => agents.arrived(name) });
+// memoryFixes: the retrieval checklist in the start text (memo 1724), on with local/memory-fixes.json.
+const agents = createAgents({ db, config, root, owner, tmux: realTmux(), counts: store.counts, desktop, memoryFixes: fixesPaths(root),
   usage: (name) => config.find(a => a.name === name)?.runtime === 'codex-desktop' ? codexUsage?.get() : usage.get(name) });
 // Each minute: an agent at the limit of its account hands the memos it never got to the other long agent (memo 982).
 const handover = createHandover({ db, store, owner, agents: () => agents.list(), arrived: (name) => agents.arrived(name) });
@@ -185,18 +190,18 @@ function watchAgents() {
   for (const { name, reason, prompt } of changes) {
     if (reason) {
       try {
-        const { memo } = store.send({ from: name, to: owner, impact: 5, effort: 'micro', title: `${name} is blocked`,
+        const { memo } = store.send({ from: name, to: owner, impact: 5, effort: 'micro', title: `${displayName(name)} is blocked`,
           next: reason === 'sign-in' ? 'Sign in to Claude on the Mac' : 'Answer the question on the Agents page', text: blockText(name, reason, prompt) });
         blockMemos.set(name, memo.id);
       } catch (err) { console.error(`agent watch memo: ${err.message}`); }
       // A notification on this computer. The text is fixed; only the agent name, from agents.json, goes in, and it
       // reaches the AppleScript through argv, never as part of the script.
-      const line = `${name} is blocked: ${reason === 'sign-in' ? 'sign in to Claude on the Mac' : 'answer a permission question'}`;
+      const line = `${displayName(name)} is blocked: ${reason === 'sign-in' ? 'sign in to Claude on the Mac' : 'answer a permission question'}`;
       spawnSync('osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "Memo" sound name "Ping"', '-e', 'end run', line]);
       // Optional: a text message through the Messages app (MEMO_ALERT_IMESSAGE). Only this one line goes out, never memo text.
       if (alertHandle) {
         const next = reason === 'sign-in' ? 'sign in to Claude on the Mac' : 'answer its question on the Agents page';
-        sendIMessage(alertHandle, `Memo: ${name} is blocked: ${next}`);
+        sendIMessage(alertHandle, `Memo: ${displayName(name)} is blocked: ${next}`);
       }
       // Optional: a push to the phone through ntfy (MEMO_NTFY_TOPIC). Only this one line goes out, never memo text.
       if (ntfyTopic) {
@@ -204,7 +209,7 @@ function watchAgents() {
           .catch((err) => console.error(`ntfy: ${err.message}`));
       }
     } else if (blockMemos.has(name)) {
-      try { store.close(blockMemos.get(name), `${name} works again.`, SERVER_ACTOR); } catch { /* the owner closed it already */ }
+      try { store.close(blockMemos.get(name), `${displayName(name)} works again.`, SERVER_ACTOR); } catch { /* the owner closed it already */ }
       blockMemos.delete(name);
     }
   }

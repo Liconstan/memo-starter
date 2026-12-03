@@ -219,7 +219,7 @@ test('the pages can attach an image', async () => {
   const common = (await get('/ui/common.js')).text;
   assert.match(common, /accept: ACCEPT/);
   // video/* makes a phone offer its videos (an iPhone sends a .mov as video/quicktime); the extensions are for a browser that does not know a type.
-  assert.equal(ACCEPT, 'image/png,image/jpeg,image/gif,image/webp,video/*,.mov,.mp4,.m4v,.webm,.pdf,.docx,.xlsx,.pptx,.csv,.txt,.md,.json,.html,.htm,.heic,.heif');
+  assert.equal(ACCEPT, 'image/png,image/jpeg,image/gif,image/webp,video/*,.mov,.mp4,.m4v,.webm,.pdf,.docx,.xlsx,.pptx,.csv,.txt,.md,.json,.jsonl,.ndjson,.html,.htm,.heic,.heif');
   assert.match((await get('/inbox')).text, /attach\(capture\.elements\.text/);
 });
 
@@ -607,7 +607,7 @@ test('the Inbox has a Refresh button, loads again when it comes to the front, an
   assert.match(page, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.visibilityState === 'visible'\) refresh\(\); \}\);/);
   assert.match(page, /addEventListener\('pageshow', \(event\) => \{ if \(event\.persisted\) refresh\(\); \}\);/);
   // A reply field she typed in during the last seconds holds the list (the busy rule of the drafts); the poll comes after.
-  assert.match(page, /function refresh\(\) \{\n  if \(openId !== null && busy\(String\(openId\)\)\) return Promise\.resolve\(\);\n  polled = Date\.now\(\);\n  return Promise\.all\(\[load\(\), loadAgents\(\), loadCalendar\(\), loadMeeting\(\)\]\);\n\}/);
+  assert.match(page, /function refresh\(\) \{\n  if \(openId !== null && busy\(String\(openId\)\)\) return Promise\.resolve\(\);\n  polled = Date\.now\(\);\n  return Promise\.all\(\[load\(\), loadAgents\(\), loadCalendar\(\), loadMeeting\(\), loadFocus\(\), loadAsana\(\)\]\);\n\}/);
   // A new list keeps the focus and the cursor of a reply field.
   assert.match(page, /const keep = active\?\.tagName === 'TEXTAREA' && active\.closest\('\.memo'\)/);
   assert.match(page, /area\.focus\(\{ preventScroll: true \}\); area\.setSelectionRange\(keep\.start, keep\.end\);/);
@@ -1256,4 +1256,45 @@ test('the Inbox marks the rows with the class and the word, reads fired from the
   assert.match(css, /^\.recent-tag\.recent \{ background: var\(--gold-ink\); color: var\(--panel\); \}$/m);
   // The chip never widens a phone row: it is one short word, and the row's title cell may shrink.
   assert.match(css, /\.recent-tag \{ [^\n]*white-space: nowrap; \}/);
+});
+
+test('the card of an agent: no old "Idle" line while it works, and the helpers of an idle agent in its state', async () => {
+  const { stateWord, stateWords, runningHelpers, staleIdle, statusLine, READING } = await import('../ui/agentstate.js');
+  const { feelingOf } = await import('../ui/pets.js');
+  const age = () => '2 hr ago';
+  const long = { name: 'main', kind: 'long', running: true, open_to: 0, open_from: 0, helpers: [], replies: [] };
+  // 1. The live state is Working and the last typed status starts with "Idle": the card says what the agent does now.
+  const back = { ...long, activity: 'working', status: 'Idle: waiting for memos', updated: '2026-11-12T10:00:00Z' };
+  assert.equal(staleIdle(back), true);
+  assert.deepEqual(statusLine(back, age), { text: 'Working: reading new memos', when: 'now' });
+  assert.equal(READING, 'reading new memos');
+  const feeling = feelingOf(back, { now: new Date('2026-11-12T12:00:00Z') });
+  assert.equal(feeling.key, 'working', 'the look of the pet is the same');
+  assert.equal(feeling.title, 'Working: reading new memos');
+  for (const status of ['idle', ' Idle, in memo wait', 'IDLE. Nothing open']) assert.equal(statusLine({ ...back, status }, age).text, 'Working: reading new memos', status);
+  // A status that is not an old "Idle" line stays, and so does the "Idle" line of an agent that is idle.
+  assert.deepEqual(statusLine({ ...back, status: 'SYS-62, Pangram check' }, age), { text: 'SYS-62, Pangram check', when: '2 hr ago' });
+  assert.equal(feelingOf({ ...back, status: 'SYS-62, Pangram check' }).reason, 'SYS-62, Pangram check');
+  assert.equal(statusLine({ ...back, status: 'Idleness report for OPS-3' }, age).text, 'Idleness report for OPS-3', 'only the whole word Idle');
+  assert.deepEqual(statusLine({ ...back, activity: 'idle' }, age), { text: 'Idle: waiting for memos', when: '2 hr ago' });
+  assert.equal(staleIdle({ ...back, activity: 'blocked' }), false);
+  assert.equal(staleIdle(null), false);
+  // 2. Idle while its own helpers run: the state says so. The word of stateWord stays "Idle": the pet, the colors and
+  // the pick of the capture form compare it.
+  const helper = (running) => ({ label: 'Vault sync', model: 'Opus 5.5', started: '2026-11-12T11:00:00Z', ended: running ? null : '2026-11-12T11:30:00Z', running });
+  const idle = { ...long, activity: 'idle' };
+  assert.equal(stateWords(idle), 'Idle');
+  assert.equal(stateWords({ ...idle, helpers: [helper(false)] }), 'Idle', 'a finished helper does not count');
+  assert.equal(stateWords({ ...idle, helpers: [helper(true), helper(false)] }), 'Idle, 1 helper working');
+  assert.equal(stateWords({ ...idle, helpers: [helper(true), helper(true)] }), 'Idle, 2 helpers working');
+  assert.equal(runningHelpers({ ...idle, helpers: [helper(true), helper(true)] }), 2);
+  assert.equal(stateWord({ ...idle, helpers: [helper(true)] }), 'Idle');
+  assert.equal(stateWords({ ...long, activity: 'working', helpers: [helper(true)] }), 'Working');
+  assert.equal(stateWords({ ...long, running: false, helpers: [helper(true)] }), 'Stopped');
+  assert.equal(stateWords({ name: 'liaison', kind: 'short' }), '');
+  // The Agents page puts the words in the state of the card and in the title of its dot.
+  const page = (await get('/agents')).text;
+  assert.match(page, /^import \{ stateWords \} from '\/ui\/agentstate\.js';$/m);
+  assert.match(page, /if \(stateWords\(agent\) !== word\) return stateWords\(agent\);\n  if \(word === 'Idle'\) return agent\.kind === 'remote'/);
+  assert.match(page, /title: stateWords\(agent\) \|\| \(on \? 'On' : 'Off'\)/);
 });

@@ -16,7 +16,7 @@
 // An animated picture (a .webp or a .gif) moves by itself: the CSS adds no movement and no pose to it, only the
 // overlay of the extras; with prefers-reduced-motion its still file shows, when the folder has one (pictureSources).
 // All text goes into the page as text nodes; the SVG is built element by element, never from markup.
-import { PETS, petOf, feelingOf, artPicture, sizeOf, upsetOf, excitedOf, rowLabel, rowFeeling, cuddleMoment, waitLevel } from './pets.js';
+import { PETS, petOf, feelingOf, petEnergy, petAura, artPicture, sizeOf, upsetOf, excitedOf, rowLabel, rowFeeling, cuddleMoment, waitLevel } from './pets.js';
 
 // The XML namespace of SVG, a fixed name that the browser knows; nothing is loaded from it. It is in two parts so the
 // test that no page names a web address still holds.
@@ -233,20 +233,54 @@ const picOrDrawing = (el, picture, drawing, size, marks = []) => {
   return art;
 };
 
+// The look of the pets she picks on the Agents page ("Pet appearance", memo 1596): the aura, the artwork and the
+// movement, each kept in localStorage under memo-pet-<key>. The first value of each list is the default.
+export const PET_GRAPHICS = {
+  aura: ['glow', 'halo', 'ring', 'stars', 'rainbow', 'moon', 'hearts', 'sparkle', 'none'],
+  art: ['picture', 'drawing'],
+  motion: ['on', 'off'],
+};
+export const PET_GRAPHICS_KEY = (key) => `memo-pet-${key}`;
+// Her saved choices, for every page that draws a pet (memo 1612: the Inbox drew the default look, whatever she picked
+// on the Agents page). A value that is not in its list, or a storage that cannot be read (a private window), gives
+// the default. storage: localStorage, or any object with getItem.
+export function savedGraphics(storage) {
+  const graphics = {};
+  for (const [key, values] of Object.entries(PET_GRAPHICS)) {
+    let saved = null;
+    try { saved = (storage === undefined ? globalThis.localStorage : storage)?.getItem(PET_GRAPHICS_KEY(key)) ?? null; } catch { /* a private window: the default */ }
+    graphics[key] = values.includes(saved) ? saved : values[0];
+  }
+  return graphics;
+}
+// The picture a pet shows under her choices: none with "Simple drawings" (the drawing shows), and with "Still" the
+// still file of an animated picture, or the drawing when the folder has no still file.
+export function chosenPicture(picture, graphics = {}) {
+  if (graphics.art === 'drawing') return null;
+  if (graphics.motion === 'off' && picture?.animated) return picture.still ? { src: picture.still, animated: false } : null;
+  return picture;
+}
+const stillClass = (graphics = {}) => (graphics.motion === 'off' ? ['graphics-still'] : []);
+
 // The pet of an agent with its feeling: the drawing (or the picture) and the word of the feeling, with the reason as
 // a tooltip. A screen reader hears "Landon, Tired: account at 86 percent". agent: an entry of GET /api/agents.
 // size: the width of the drawing in rem. words: false leaves the word out (the picture alone, with the label).
-export function petView(agent, el, { now = new Date(), size = 2.4, words = true } = {}) {
+export function petView(agent, el, { now = new Date(), size = 3.5, words = true, graphics = {} } = {}) {
   const feeling = feelingOf(agent, { now });
   const pet = petOf(agent.name);
   const manner = mannerOf(agent, feeling, now);
   const scene = { ...manner, extras: build(manner.extras), backdrop: build(manner.backdrop) };
   const drawing = drawPet(agent.name, scene);
-  const art = picOrDrawing(el, artPicture(agent.name, feeling.key, agent.art), drawing, size, manner.extras);
-  const node = el('span', { className: ['pet', feeling.key, pet.species, pet.pet.toLowerCase(), ...scene.classes].join(' '), title: `${pet.pet}: ${feeling.title}` }, art,
+  const art = picOrDrawing(el, chosenPicture(artPicture(agent.name, feeling.key, agent.art), graphics), drawing, size, manner.extras);
+  const energy = petEnergy(agent.usage, now), aura = petAura(agent.usage, now);
+  const style = PET_GRAPHICS.aura.includes(graphics.aura) ? graphics.aura : PET_GRAPHICS.aura[0];
+  art.classList.add('pet-aura', `aura-${style}`);
+  art.style.setProperty('--aura', String(aura ?? 0));
+  const details = `${feeling.title}${energy ? `; ${energy.level} energy, ${Math.round(energy.score)}% (session × week)` : '; energy unknown'}${aura === null ? '; Fable aura unavailable' : `; Fable ${Math.round(aura * 100)}% left`}`;
+  const node = el('span', { className: ['pet', feeling.key, pet.species, pet.pet.toLowerCase(), energy ? `energy-${energy.level}` : 'energy-unknown', ...stillClass(graphics), ...scene.classes].join(' '), title: `${pet.pet}: ${details}` }, art,
     words ? el('span', { className: `feeling ${feeling.key}` }, feeling.label) : '');
   node.setAttribute('role', 'img');
-  node.setAttribute('aria-label', `${pet.pet}, ${feeling.title}`);
+  node.setAttribute('aria-label', `${pet.pet}, ${details}`);
   return { node, feeling };
 }
 
@@ -258,7 +292,8 @@ const ROW_MOOD = ['smile', 'calm', 'flat', 'frown', 'angry'];
 // the tooltip says the same. The picture is the one of the mood of the memo (ui/pets.js rowFeeling: overdue, put off,
 // a big ask, a quick win, new, low impact, or waiting), so a list shows a mix of faces; the label and the tooltip end
 // with the mood and its reason. art: the sender's `art` from GET /api/agents, or null. today: the date of the owner.
-export function rowPet(memo, el, { art = null, now = new Date(), today = '' } = {}) {
+// graphics: her saved look (savedGraphics); the artwork and the movement apply, the aura is of the agent cards only.
+export function rowPet(memo, el, { art = null, now = new Date(), today = '', graphics = {} } = {}) {
   const feeling = rowFeeling(memo, { now, today });
   const numbers = rowLabel(memo.sender, memo.impact, memo.effort);
   if (!numbers) return null;
@@ -269,8 +304,8 @@ export function rowPet(memo, el, { art = null, now = new Date(), today = '' } = 
   const excited = excitedOf(memo.impact, memo.effort);
   const marks = rowMarks(excited, upset);
   const drawing = drawPet(memo.sender, { mood: excited ? 'excited' : ROW_MOOD[upset], extras: build(marks) });
-  const art0 = picOrDrawing(el, artPicture(memo.sender, feeling.key, art), drawing, 1.3 + (size - 1) * .35, marks);
-  const classes = ['pet', 'row', pet.species, pet.pet.toLowerCase(), `size-${size}`, `upset-${upset}`, `feel-${feeling.key}`, ...(excited ? ['excited', pet.pet === 'Landon' ? 'twirl' : 'hop'] : [])];
+  const art0 = picOrDrawing(el, chosenPicture(artPicture(memo.sender, feeling.key, art), graphics), drawing, 1.9 + (size - 1) * .5, marks);
+  const classes = ['pet', 'row', pet.species, pet.pet.toLowerCase(), `size-${size}`, `upset-${upset}`, `feel-${feeling.key}`, ...stillClass(graphics), ...(excited ? ['excited', pet.pet === 'Landon' ? 'twirl' : 'hop'] : [])];
   const node = el('span', { className: classes.join(' '), title: label }, art0, el('span', { className: 'visually-hidden' }, label));
   node.setAttribute('role', 'img');
   node.setAttribute('aria-label', label);
@@ -281,14 +316,14 @@ export function rowPet(memo, el, { art = null, now = new Date(), today = '' } = 
 // folder (`art` of GET /api/agents). The liaison and Discord have none: they keep the letter in a circle.
 export const hasPet = (name, art = null) => Object.hasOwn(PETS, String(name)) || Boolean(art && (art.any || (Array.isArray(art.feelings) && art.feelings.length)));
 // The pet of the sender in the head of an open memo (memo 1420): the same art as in the row of the memo (the picture
-// of the mood of the memo, or the drawing), at the size of the sender circle, calm and still. null for a sender with
+// of the mood of the memo, or the drawing), a little bigger than the sender circle, calm and still. null for a sender with
 // no pet. The name of the sender is in the text next to it, so the pet is decoration, as the circle is.
-export function headPet(memo, el, { art = null, now = new Date(), today = '', size = 1.9 } = {}) {
+export function headPet(memo, el, { art = null, now = new Date(), today = '', size = 2.8, graphics = {} } = {}) {
   if (!memo || !hasPet(memo.sender, art)) return null;
   const feeling = rowFeeling(memo, { now, today });
   const pet = petOf(memo.sender);
-  const art0 = picOrDrawing(el, artPicture(memo.sender, feeling.key, art), drawPet(memo.sender, { mood: 'calm' }), size);
-  const node = el('span', { className: ['pet', 'head', 'still', pet.species, pet.pet.toLowerCase(), `feel-${feeling.key}`].join(' '), title: pet.pet }, art0);
+  const art0 = picOrDrawing(el, chosenPicture(artPicture(memo.sender, feeling.key, art), graphics), drawPet(memo.sender, { mood: 'calm' }), size);
+  const node = el('span', { className: ['pet', 'head', 'still', ...stillClass(graphics), pet.species, pet.pet.toLowerCase(), `feel-${feeling.key}`].join(' '), title: pet.pet }, art0);
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
