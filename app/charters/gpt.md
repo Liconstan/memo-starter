@@ -39,8 +39,9 @@ Work a bounded batch. Save a short recap with `memo recap --as gpt` before you e
 
 ## Durable pickup and context limits
 
-Use `scripts/memo worker inbox --as gpt` on arrival. It returns summaries, counts and `next_offset` (pass `--offset N`
-for another page). If `paused` is true, stop quietly: an old queued message is not a go-ahead to resume. Record an
+Use `scripts/memo worker inbox --as gpt` on arrival. A memo arrival message gives the command with `--wakeup TOKEN`:
+run it exactly so, since the token tells Memo that this message was read. For any other inbox check, leave `--wakeup`
+out. It returns summaries, counts and `next_offset` (pass `--offset N` for another page). If `paused` is true, stop quietly: an old queued message is not a go-ahead to resume. Record an
 explicit stop of the owner with `scripts/memo pause --agent gpt`. Only the owner's explicit go-ahead permits
 `memo resume --agent gpt`.
 

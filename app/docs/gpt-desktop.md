@@ -58,12 +58,16 @@ lets the worker finish a sign-in alone is off by default. Do not use
 - Pause switch. `memo pause --agent gpt` (add `--as main` for the agent main; the owner or main only) stops the wakeups
   and the alarm; the flag is in SQLite and the Agents page shows "Paused". `memo resume --agent gpt` sends the pending
   events as one message. Stop the active turn in the desktop app if needed: Memo cannot end a chat that another app hosts.
-- Stall alarm. A wakeup counts as picked up on an explicit inbox read (`memo worker inbox`, or the older `memo wait`)
-  after its queue time; a status update does not count. The 30-second scan checks this with no model call. A wakeup not
+- Stall alarm. Each wakeup carries a token, and the command in its text is `memo worker inbox --as gpt --wakeup TOKEN`.
+  A wakeup counts as picked up on the inbox read that gives its token back. An inbox read without the token (between
+  the tasks of one turn, or the older `memo wait`) counts as contact only while a wakeup with a token is outstanding:
+  Codex holds a message queued during a turn until the turn ends, so such a read cannot have seen it. Contact holds back
+  the stall alarm; a status update does not count. The 30-second scan checks this with no model call. A wakeup not
   picked up for 15 minutes gives one memo to `main` with the pending memo ids; after 60 minutes the owner gets one memo
   with the step: open the worker's chat in the Codex app and type "Resume. Process the gpt queue now." One alarm of each
   level per stall; contact ends the stall and closes the owner's memo.
-- One outstanding wakeup. While a queued wakeup is not picked up, no other message is queued. New events wait as
+- One outstanding wakeup. While a queued wakeup is not picked up, no other message is queued. A turn that works
+  through several tasks therefore leaves at most one wakeup behind it in the chat, not one for each task. New events wait as
   `pending` and go as one message after the next contact, so a chat that was closed for days gets one wakeup, not a
   burst. `memo resume --agent gpt --clear` gives up on the outstanding wakeup and sends the pending events now.
 
