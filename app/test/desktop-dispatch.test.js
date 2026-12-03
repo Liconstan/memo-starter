@@ -532,10 +532,76 @@ test('an inbox read before codex queue returns counts as the pickup of that wake
 
 test('a chat that keeps reading its inbox during a long turn gets no stall alarm', async () => {
   const calls = [];
+  const {store, dispatch, clock} = setup(async (...a) => { calls.push(a); return `q${calls.length}`; }, { names: ['cam', 'gpt', 'main'] });
+  store.send({from:'cam', to:'gpt', text:'T1'});
+  dispatch.scan(); await dispatch.settled();
+  // 70 minutes: contact holds the alarm back for 60 minutes after the queue time, then the 15 minutes run.
+  for (let i = 0; i < 7; i++) { clock.t += 10 * MIN; dispatch.inbox('gpt'); dispatch.scan(); await dispatch.settled(); }
+  assert.deepEqual(store.list('cam').map(m => m.title), []);
+  assert.deepEqual(store.list('main').map(m => m.title), []);
+  assert.notEqual(dispatch.status('gpt').unpicked, null, 'a read without the token is contact, not pickup');
+});
+
+const alarms = (store, to) => store.list(to).filter(m => /not picked up work/.test(m.title || ''));
+
+test('a lost wakeup: after the alarm, an inbox read without the token is the pickup and ends the stall', async () => {
+  const calls = [];
+  const {db, store, dispatch, clock} = setup(async (...a) => { calls.push(a); return `q${calls.length}`; }, { names: ['cam', 'gpt', 'main'] });
+  store.send({from:'cam', to:'gpt', text:'T1'});
+  dispatch.scan(); await dispatch.settled();
+  // Codex lost the message. Nothing reads the inbox; main and the owner get their memos.
+  clock.t += 61 * MIN; dispatch.scan(); await dispatch.settled();
+  assert.equal(alarms(store, 'main').length, 1);
+  assert.equal(alarms(store, 'cam').length, 1);
+  // The owner types "Resume. Process the gpt queue now." in the chat: the worker reads its inbox with no token.
+  clock.t += 1000;
+  assert.equal(dispatch.inbox('gpt').counts.tasks, 1);
+  assert.equal(dispatch.status('gpt').unpicked, null, 'the read ended the stall');
+  assert.equal(alarms(store, 'cam').length, 0, "the owner's memo closed by itself");
+  assert.equal(db.prepare('SELECT alarm FROM desktop_workers').get().alarm, 0);
+  dispatch.checkpoint('gpt', 1, 'working'); clock.t += 1000; store.reply(1, 'Done', 'gpt'); dispatch.checkpoint('gpt', 1, 'done');
+  // The next task gets its wakeup, and that one follows the token rule again.
+  store.send({from:'cam', to:'gpt', text:'T2'});
+  clock.t += 31000; dispatch.scan(); await dispatch.settled();
+  assert.equal(calls.length, 2, 'a new wakeup is queued');
+  clock.t += 1000; dispatch.inbox('gpt');
+  assert.notEqual(dispatch.status('gpt').unpicked, null, 'no alarm now: a read without the token is contact only');
+});
+
+test('contact holds the alarm back for 60 minutes at most; then the alarm fires and the next read frees the queue', async () => {
+  const calls = [];
+  const {store, dispatch, clock} = setup(async (...a) => { calls.push(a); return `q${calls.length}`; }, { names: ['cam', 'gpt', 'main'] });
+  store.send({from:'cam', to:'gpt', text:'T1'});
+  dispatch.scan(); await dispatch.settled();
+  // The wakeup is lost, and something reads the inbox without a token every 10 minutes.
+  const poll = async () => { clock.t += 10 * MIN; dispatch.inbox('gpt'); dispatch.scan(); await dispatch.settled(); };
+  for (let i = 0; i < 7; i++) await poll();
+  assert.equal(alarms(store, 'main').length, 0, '70 minutes: held back');
+  assert.notEqual(dispatch.status('gpt').unpicked, null);
+  await poll();
+  assert.equal(alarms(store, 'main').length, 1, '80 minutes: 60 of contact and 15 more are over');
+  assert.equal(alarms(store, 'cam').length, 0);
+  store.send({from:'cam', to:'gpt', text:'T2'});
+  await poll();
+  assert.equal(calls.length, 2, 'the read after the alarm was the pickup, so the new task got its wakeup');
+  for (let i = 0; i < 12; i++) await poll();
+  assert.equal(alarms(store, 'cam').length, 0, 'the owner gets no memo while the reads go on');
+});
+
+test('the wakeup command is in backticks, and a token copied badly is no error', async () => {
+  const calls = [];
   const {store, dispatch, clock} = setup(async (...a) => { calls.push(a); return `q${calls.length}`; });
   store.send({from:'cam', to:'gpt', text:'T1'});
   dispatch.scan(); await dispatch.settled();
-  for (let i = 0; i < 8; i++) { clock.t += 10 * MIN; dispatch.inbox('gpt'); dispatch.scan(); await dispatch.settled(); }
-  assert.deepEqual(store.list('cam').map(m => m.title), []);
-  assert.notEqual(dispatch.status('gpt').unpicked, null, 'a read without the token is contact, not pickup');
+  assert.match(calls[0][1], /Run `\S.* worker inbox --as gpt --wakeup [a-f0-9]{8}` /);
+  const t = token(calls[0][1]);
+  // Not the token: contact only, and the inbox still comes back.
+  for (const bad of ['', 'TOKEN', 'zzzzzzzz', t.slice(0, 7), 12345678, [t], {}]) {
+    clock.t += 1000;
+    assert.equal(dispatch.inbox('gpt', 0, bad).counts.tasks, 1);
+    assert.notEqual(dispatch.status('gpt').unpicked, null, `${JSON.stringify(bad)} is no pickup`);
+  }
+  // The token with the full stop or the backtick next to it, in capitals: still the token.
+  clock.t += 1000; dispatch.inbox('gpt', 0, ` ${t.toUpperCase()}\`. `);
+  assert.equal(dispatch.status('gpt').unpicked, null);
 });
