@@ -22,7 +22,7 @@ You clone both, side by side in your home folder, in step 4: `~/memo-starter` an
 | Folder or file | What it is |
 |---|---|
 | `app/` | The Memo app: the Inbox, Agents and System pages, the command `memo`, and the tests. Reference: [app/README.md](app/README.md). |
-| `templates/` | The files of your installation, with placeholders: the two agents, their charter (the rules they follow), their permissions, the workstream codes, and the schedules. |
+| `templates/` | The files of your installation, with placeholders: the two agents, their charter (the rules they follow), their permissions, the workstream codes, the schedules, and the settings of your Mac user for Claude Code (`templates/claude/`) and, for the optional GPT worker, Codex (`templates/codex/`). |
 | `../second-brain-starter/vault/` | The vault template, from the second repository: the people templates, the playbooks for the nightly sync and the daily review, and the skills. |
 | `WHERE-EVERYTHING-LIVES.md` | The map: every part of a full setup, the computer and the folder it is in, and what starts it. |
 | `PETS.md` | The three pets that stand for the agents on the pages, and their personalities. |
@@ -250,6 +250,7 @@ Memo runs two agents: `main` for the day-to-day work, and `second` for the heavy
    ```
 
    One of the lines is `CLAUDE_CONFIG_DIR=` with the full path of [SECOND_CLAUDE_CONFIG_DIR].
+5. Each account has its own Claude Code settings file. Put the one allow rule of `my-setup/claude/settings.json` (the command `memo`) into `~/.claude/settings.json` and into `[SECOND_CLAUDE_CONFIG_DIR]/settings.json`: `my-setup/claude/README.md` says how. With one account, do it for `~/.claude/settings.json` only.
 
 ## Step 11. Start the agents and send a first memo
 
@@ -451,7 +452,7 @@ If the laptop is the Mac that runs Memo (no Mac mini), Parts A and B are all you
 
 # What is not in the kit
 
-The system this kit comes from has parts that were left out on purpose, because they fit only its owner: a health strip (values from a phone, a coaching app, a fitness band), a Discord bridge, an hourly cloud agent, a cloud server deploy, a system map page, and the skills and sync steps of one organisation. The app is the same code without them, and its tests pass. Two optional, more advanced parts are still in the app and described in [app/README.md](app/README.md): the Inbox on GitHub Pages for when the Mac is off ("Inbox from anywhere"), and a GPT worker in the Codex desktop app ([app/docs/gpt-desktop.md](app/docs/gpt-desktop.md)).
+The system this kit comes from has parts that were left out on purpose, because they fit only its owner: a health strip (values from a phone, a coaching app, a fitness band), a Discord bridge, a cloud server deploy, and the skills and sync steps of one organisation. The app is the same code without them, and its tests pass. Two optional, more advanced parts are still in the app and described in [app/README.md](app/README.md): the Inbox on GitHub Pages for when the Mac is off ("Inbox from anywhere"), and a GPT worker in the Codex desktop app ([app/docs/gpt-desktop.md](app/docs/gpt-desktop.md), with its Codex files in `templates/codex/` and the hand-off rules in [app/docs/agent-workflow.md](app/docs/agent-workflow.md)). The vault template also has optional playbooks for the hourly cloud agent and the system map page (`scripts/cloud-agent.md`, `scripts/system-map/`).
 
 # Safety, in short
 

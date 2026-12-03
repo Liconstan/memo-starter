@@ -1,0 +1,13 @@
+# Command rules for Codex: copy to ~/.codex/rules/default.rules.
+# Each line lets Codex run one kind of command without asking. Keep the list short; add a line only for a command
+# you would approve every time.
+
+# Sign in to a connector (MCP server) that you added yourself.
+prefix_rule(pattern=["codex", "mcp", "login"], decision="allow")
+# Install a skill.
+prefix_rule(pattern=["npx", "skills", "add"], decision="allow")
+# Run a helper task from the command line (the skill codex-backup-helper of the vault uses this).
+prefix_rule(pattern=["codex", "exec"], decision="allow")
+
+# Example, off: add one connector by its address. Put your own address in, then remove the "#".
+# prefix_rule(pattern=["codex", "mcp", "add", "<name>", "--url", "https://<address of your MCP server>"], decision="allow")

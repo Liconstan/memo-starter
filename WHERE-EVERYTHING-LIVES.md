@@ -39,12 +39,13 @@ Rule: **never run two Memo servers.** If you move Memo from a laptop to a Mac mi
 | `~/memo-starter/app/.env` | The token of the pages, the port, your short name, the Tailscale host and login, optional switches | Setup, then you. **The agents are denied this file.** | No |
 | `~/memo-starter/app/local/` | Your installation: see the next table | Setup, you on the System page, the agents | No (the charter is copied to the vault each night, as its backup) |
 | `~/memo-starter/app/data/` | What the server keeps: see the table after that | The server and the agents | No |
-| `~/memo-starter/my-setup/` | Your answers (`answers.json`), your filled-in README, this page, and the launchd files to copy | Setup | No |
+| `~/memo-starter/my-setup/` | Your answers (`answers.json`), your filled-in README, this page, the launchd files to copy, and the settings files to copy for Claude Code (`claude/`) and Codex (`codex/`) | Setup | No |
 | `[VAULT_PATH]` | The vault | The agents (nightly sync), you on the System page | Its own private repository |
 | `[AGENT_WORK_DIR]` | The folder each agent starts in, for scratch files. `[AGENT_WORK_DIR]/.claude/skills` is a link to `[VAULT_PATH]/skills/agent`, so every skill in the vault is a skill of the agents. | Setup makes the link; the agents write scratch files | No |
 | `[OUTBOX_PATH]` | Files an agent made for you to open yourself (a PDF, a spreadsheet) | The agents | No |
-| `~/.claude/` | The Claude Code folder of your first account: the sign-in, `settings.json`, your personal skills in `skills/`, and the memory files Claude Code keeps per project in `projects/` | Claude Code | No. Never copy `projects/` or the sign-in anywhere. |
-| `[SECOND_CLAUDE_CONFIG_DIR]` | The same for the second account, which runs the agent `second` | Claude Code | No |
+| `~/.claude/` | The Claude Code folder of your first account: the sign-in, `settings.json` (one allow rule, for the command `memo`: copy it from `my-setup/claude/`), your personal skills in `skills/`, and the memory files Claude Code keeps per project in `projects/` | Claude Code, and you for `settings.json` | No. Never copy `projects/` or the sign-in anywhere. |
+| `[SECOND_CLAUDE_CONFIG_DIR]` | The same for the second account, which runs the agent `second`. It has its own `settings.json`: put the same rule there. | Claude Code, and you for `settings.json` | No |
+| `~/.codex/` (optional) | Only with the GPT worker: the Codex sign-in, `AGENTS.md` (the standing rules Codex reads in every session), `rules/default.rules` (commands it may run without asking) and `config.toml` (model, trusted folders, plugins). Copy the first two from `my-setup/codex/`; take single lines from its `config.toml`. | The Codex app, and you for those three files | No. Never copy `auth.json` or `sessions/` anywhere. |
 | `~/Library/LaunchAgents/memo.*.plist` | The schedule: one file per job (table below) | You copy them from `my-setup/launchd/` | No |
 | `~/memo-backups/` | The nightly copies of the database, 14 kept | The job `memo.db-backup` | No |
 | iCloud Drive, folder `Memo backups` | A second copy of the same, when iCloud Drive is on | The same job | No |
@@ -96,10 +97,10 @@ To see what is loaded: `launchctl list | grep memo`. The jobs that send a memo d
 |---|---|---|---|
 | `main` | A long Claude Code session. Takes your tasks. | tmux session `memo-main`, started in `[AGENT_WORK_DIR]` | `~/.claude` ([FIRST_CLAUDE_ACCOUNT_EMAIL]) |
 | `second` | The same, with its own limits. Runs the nightly sync and the daily review. | tmux session `memo-second` | `[SECOND_CLAUDE_CONFIG_DIR]` |
-| `gpt` (optional) | A worker in the Codex desktop app, woken by Memo | The desktop app on the same Mac | Its own account ([app/docs/gpt-desktop.md](app/docs/gpt-desktop.md)) |
+| `gpt` (optional) | A worker in the Codex desktop app, woken by Memo | The desktop app on the same Mac | Its own account ([app/docs/gpt-desktop.md](app/docs/gpt-desktop.md)). Its rules: `~/.codex/AGENTS.md`, the charter `app/local/charters/gpt.md`, and [app/docs/agent-workflow.md](app/docs/agent-workflow.md) |
 | Helpers | Short subagents that a long agent starts for one task | Inside the session of that agent | The account of that agent |
 
-An agent has no rule file of its own in `[AGENT_WORK_DIR]` or `~/.claude`. Its rules come from Memo at each start, in this order: the charter (`app/local/charters/team.md`), the retrieval checklist with the rule changes of the last 7 days, and its last recap. The charter sends it to the shared lessons (`[VAULT_PATH]/scripts/lessons.md`) and to the skills. To see exactly what an agent gets: `memo prompt --as main`.
+An agent has no rule file of its own in `[AGENT_WORK_DIR]` or `~/.claude`. Its rules come from Memo at each start, in this order: the charter (`app/local/charters/team.md`), the retrieval checklist with the rule changes of the last 7 days, and its last recap. The charter sends it to the shared lessons (`[VAULT_PATH]/scripts/lessons.md`) and to the skills. To see exactly what an agent gets: `memo prompt --as main`. How a task is handed from one agent to another, what context to load and how a result is checked: [app/docs/agent-workflow.md](app/docs/agent-workflow.md).
 
 ## Skills: three places, one source
 
@@ -169,15 +170,16 @@ Each connector is switched on once per Claude account, so with two accounts you 
 3. README step 5: `npm run setup`. It asks your answers once and writes `app/.env`, `app/local/`, your vault and `my-setup/`.
 4. README steps 6 and 7: start the server, open the Inbox on the Mac.
 5. README step 8: Tailscale, so the phone and the laptop reach it.
-6. README step 9: switch on your connectors. Step 10: the second account.
+6. README step 9: switch on your connectors. Step 10: the second account. Then copy `my-setup/claude/settings.json` to `~/.claude/` and to [SECOND_CLAUDE_CONFIG_DIR] (or add its one line to the file that is there): `my-setup/claude/README.md`.
 7. README step 11: start the agents and send a first memo.
 8. README step 12: the private backup of the vault.
 9. README step 13: load the schedule. Start with the server, the backup, the restart and the sync. Add the daily review after the first good sync, and the optional jobs when you want them.
 10. README Parts B to D: the phone, the remote settings, the laptop.
-11. Live with it for a week. Correct the agents in plain words: they write your corrections into `[VAULT_PATH]/scripts/lessons.md` and into the skills, and that is how the system becomes yours.
+11. Optional, later: the GPT worker. Follow [app/docs/gpt-desktop.md](app/docs/gpt-desktop.md), then copy the Codex files from `my-setup/codex/` as `my-setup/codex/README.md` says.
+12. Live with it for a week. Correct the agents in plain words: they write your corrections into `[VAULT_PATH]/scripts/lessons.md` and into the skills, and that is how the system becomes yours.
 
 ## What you will not find in the kit, and why
 
 - Nobody's memory files, drafts, people notes, logs or data. Yours fill in as the agents work.
-- The health strip, the chat bridge, the cloud agent and the skills of one organisation (README, "What is not in the kit").
+- The health strip, the chat bridge and the skills of one organisation (README, "What is not in the kit"). The hourly cloud agent and the system map page are optional playbooks of the vault template (`scripts/cloud-agent.md`, `scripts/system-map/`).
 - Any token, address or ID. Every place where one goes has a placeholder, and [VARIABLES.md](VARIABLES.md) lists them all.

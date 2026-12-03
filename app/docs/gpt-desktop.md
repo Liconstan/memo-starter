@@ -15,7 +15,12 @@ Add this entry to `local/agents.json`, and keep the other entries:
 {"name":"gpt","kind":"remote","runtime":"codex-desktop"}
 ```
 
-Copy `charters/gpt.md` to `local/charters/gpt.md` and change it for your work. Restart the Memo server. Do not use
+Copy `charters/gpt.md` to `local/charters/gpt.md` and change it for your work. Restart the Memo server.
+
+Codex also reads its own files in `~/.codex`. The kit has templates for them in `templates/codex/` (`npm run setup`
+writes them to `my-setup/codex/`, with a README): `AGENTS.md`, the standing rules that point to the charter and to
+`docs/agent-workflow.md` of the app; `default.rules`; and a skeleton of `config.toml`. The part of `AGENTS.md` that
+lets the worker finish a sign-in alone is off by default. Do not use
 `scripts/remote-agent.sh gpt`: that script starts Claude, not the desktop app.
 
 ## Connect a desktop chat

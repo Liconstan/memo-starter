@@ -22,6 +22,9 @@
 //   my-setup/WHERE-EVERYTHING-LIVES.md  the map of the whole setup, with your folders and names.
 //   my-setup/launchd/*.plist           from templates/launchd/, to copy to ~/Library/LaunchAgents (README, steps 6 and 13).
 //   my-setup/README.md                 the README with your names and addresses filled in.
+//   my-setup/claude/, my-setup/codex/  from templates/claude/ and templates/codex/: the settings of your Mac user for
+//                                      Claude Code and (optional) Codex, to copy by hand. Setup never writes into
+//                                      ~/.claude or ~/.codex.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -118,6 +121,8 @@ export function templates() {
   // `from` is relative to the kit, so a vault file is ../second-brain-starter/vault/<file>.
   if (vt) for (const rel of walk(vt)) out.push({ from: relative(KIT, join(vt, rel)), root: 'vault', dest: destName(rel), mode: 'managed' });
   for (const rel of walk(join(KIT, 'templates', 'launchd'))) out.push({ from: join('templates', 'launchd', rel), root: 'out', dest: join('launchd', rel), mode: 'generated' });
+  // The settings of the Mac user for Claude Code and Codex: written to my-setup/, copied by hand.
+  for (const dir of ['claude', 'codex']) for (const rel of walk(join(KIT, 'templates', dir))) out.push({ from: join('templates', dir, rel), root: 'out', dest: join(dir, rel), mode: 'generated' });
   out.push({ from: 'README.md', root: 'out', dest: 'README.md', mode: 'generated' });
   out.push({ from: 'WHERE-EVERYTHING-LIVES.md', root: 'out', dest: 'WHERE-EVERYTHING-LIVES.md', mode: 'generated' });
   out.push({ from: join('app', 'docs', 'gpt-desktop.md'), root: 'out', dest: 'gpt-desktop.md', mode: 'generated' });

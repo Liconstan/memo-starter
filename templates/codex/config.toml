@@ -1,0 +1,34 @@
+# A skeleton of ~/.codex/config.toml for the optional GPT worker of Memo (app/docs/gpt-desktop.md).
+# The Codex desktop app writes and changes this file itself. Do not replace your file with this one: copy the lines
+# you miss. Sign-in data is in ~/.codex/auth.json; never copy that file anywhere.
+
+# The model of a new chat. Memo does not choose it: the worker reports the model it really ran on.
+model = "<the model id you use>"
+model_reasoning_effort = "medium"
+
+# A program that Codex starts when a turn ends, for a notification. The desktop app sets its own; leave it out, or
+# give the full path of your program.
+# notify = ["/full/path/to/your/notifier", "turn-ended"]
+
+# A folder Codex may work in without asking each time. One block per folder. Trust the Memo app folder, so the worker
+# can run the command memo; add the vault only if the worker must write there.
+[projects."[MEMO_APP_PATH]"]
+trust_level = "trusted"
+
+# [projects."[VAULT_PATH]"]
+# trust_level = "trusted"
+
+# Plugins: switch them on in the desktop app (Settings, Plugins), not here. The app then writes blocks like these.
+# The system this kit comes from had these on:
+#   documents, spreadsheets, presentations, pdf        (files)
+#   browser, chrome, computer-use                      (graphical work; the worker needs these)
+#   gmail, google-calendar, google-drive               (your own connectors)
+#   slack, asana, granola                              (your own connectors)
+# [plugins."browser@openai-bundled"]
+# enabled = true
+# [plugins."computer-use@openai-bundled"]
+# enabled = true
+
+# Lets the worker remember across chats. Optional.
+# [features]
+# memories = true
