@@ -31,7 +31,7 @@ const USAGE = `Usage:
   memo pause --agent <worker> [--as main]            (a desktop worker: no wakeup is queued and no stall alarm fires)
   memo resume --agent <worker> [--as main] [--clear] (the pending events go as one message; --clear: do not wait for
                  contact on a wakeup that is still queued. The owner or main only; with no --as it is the owner)
-  memo worker inbox --as <agent>
+  memo worker inbox --as <agent> [--wakeup <token>]
   memo worker read <id> --as <agent>
   memo worker checkpoint <id> <working|ready|blocked|done> --as <agent> <compact progress and next step>
   memo worker handoff <new-chat-uuid> --as <agent> (owner-authorized, paused worker only; stays paused)
@@ -115,7 +115,7 @@ async function call(path, body, { soft = false } = {}) {
   return data;
 }
 
-const OPTIONS = ['from', 'to', 'as', 'impact', 'effort', 'due', 'hold', 'days', 'every', 'after', 'by', 'tag', 'title', 'next', 'limit', 're', 'ws', 'capability', 'agent', 'offset'];
+const OPTIONS = ['from', 'to', 'as', 'impact', 'effort', 'due', 'hold', 'days', 'every', 'after', 'by', 'tag', 'title', 'next', 'limit', 're', 'ws', 'capability', 'agent', 'offset', 'wakeup'];
 // An option that can come more than one time. Its value is a list.
 const REPEATED = ['tag'];
 // An option with no value: --no-re (memo send), --routine and --cancelled (memo close).
@@ -467,7 +467,7 @@ const commands = {
   async worker() {
     const [action, id, state, ...text] = rest;
     const payload = { action, name: need('as') };
-    if (action === 'inbox') payload.offset = Number(flags.offset || 0);
+    if (action === 'inbox') Object.assign(payload, { offset: Number(flags.offset || 0) }, flags.wakeup ? { wakeup: flags.wakeup } : {});
     if (action === 'read' || action === 'checkpoint') payload.id = memoId(id);
     if (action === 'checkpoint') Object.assign(payload, { state, text: text.join(' ') });
     if (action === 'handoff') Object.assign(payload, { thread: id, by: ownerName });

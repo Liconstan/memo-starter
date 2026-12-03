@@ -668,7 +668,7 @@ export function createApp({ store, agents, images, files, videos, frames, ticks,
     only(c, false);
     if (b.action === 'handoff') workerSwitch(c, b);
     if (!['inbox', 'read', 'checkpoint', 'handoff'].includes(b.action)) throw new MemoError(400, 'Unknown worker action.');
-    const args = b.action === 'checkpoint' ? [b.id, b.state, b.text] : b.action === 'read' ? [b.id] : b.action === 'handoff' ? [b.thread] : [b.offset ?? 0];
+    const args = b.action === 'checkpoint' ? [b.id, b.state, b.text] : b.action === 'read' ? [b.id] : b.action === 'handoff' ? [b.thread] : [b.offset ?? 0, b.wakeup ?? null];
     return c.json(agents.workerAction(b.action, b.name, ...args));
   });
   app.get('/api/list', (c) => {

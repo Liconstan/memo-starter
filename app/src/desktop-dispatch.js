@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { MemoError, SERVER_ACTOR } from './memos.js';
 // The names the pages show for the agents (memo 1408): gpt is Landon.
 import { displayName } from '../ui/agentstate.js';
@@ -50,7 +50,11 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
   db.prepare("UPDATE desktop_wakeups SET state = 'uncertain' WHERE state = 'sending'").run();
   const workers = config.filter(a => a.runtime === 'codex-desktop' && a.desktopThread);
   for (const a of workers) db.prepare('INSERT OR IGNORE INTO desktop_workers (agent) VALUES (?)').run(a.name);
-  for (const [column, type] of Object.entries({ pickup_at: 'TEXT', thread: 'TEXT', tasks_started: 'INTEGER NOT NULL DEFAULT 0', context_started: 'TEXT' })) {
+  // wakeup: the token in the text of a queued wakeup. The worker gives it back on the inbox read that the wakeup
+  // started, so an inbox read in the middle of a turn does not count as the pickup of a wakeup still waiting in Codex.
+  if (!db.prepare('PRAGMA table_info(desktop_wakeups)').all().some(c => c.name === 'wakeup')) db.exec('ALTER TABLE desktop_wakeups ADD COLUMN wakeup TEXT');
+  // contact_at: the last inbox read of any kind. It shows the chat is alive, so it holds back the stall alarm.
+  for (const [column, type] of Object.entries({ pickup_at: 'TEXT', thread: 'TEXT', tasks_started: 'INTEGER NOT NULL DEFAULT 0', context_started: 'TEXT', contact_at: 'TEXT' })) {
     if (!db.prepare('PRAGMA table_info(desktop_workers)').all().some(c => c.name === column)) {
       db.exec(`ALTER TABLE desktop_workers ADD COLUMN ${column} ${type}`);
       if (column === 'context_started') db.exec(`UPDATE desktop_workers SET context_started =
@@ -69,7 +73,7 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
   }
   const inFlight = new Map();
   const insert = db.prepare('INSERT OR IGNORE INTO desktop_wakeups (agent, thread, event, state, at) VALUES (?, ?, ?, ?, ?)');
-  const update = db.prepare('UPDATE desktop_wakeups SET state = ?, at = ?, queue_id = ? WHERE agent = ? AND thread = ? AND event = ?');
+  const update = db.prepare('UPDATE desktop_wakeups SET state = ?, at = ?, queue_id = ?, wakeup = ? WHERE agent = ? AND thread = ? AND event = ?');
   const worker = (name) => db.prepare('SELECT * FROM desktop_workers WHERE agent = ?').get(name);
   const setWorker = (name, fields) => {
     const keys = Object.keys(fields);
@@ -129,8 +133,10 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
     const waiting = db.prepare("SELECT event FROM desktop_wakeups WHERE agent = ? AND thread = ? AND state IN ('queued', 'pending') ORDER BY at")
       .all(a.name, a.desktopThread).map(x => x.event).filter(e => wanted.includes(e));
     if (!waiting.length) return;
-    // A pause is not a stall: after memo resume the time counts from the resume.
-    const age = now().getTime() - Math.max(Date.parse(out[0].at), w.resumed_at ? Date.parse(w.resumed_at) : 0);
+    // A pause is not a stall: after memo resume the time counts from the resume. A chat that still reads its inbox
+    // (a long turn, with the wakeup waiting behind it in Codex) is not stalled either.
+    const age = now().getTime() - Math.max(Date.parse(out[0].at), w.resumed_at ? Date.parse(w.resumed_at) : 0,
+      w.contact_at ? Date.parse(w.contact_at) : 0);
     const who = displayName(a.name);
     const since = new Intl.DateTimeFormat('en-US', { timeZone: store.timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
       .format(new Date(out[0].at));
@@ -173,17 +179,21 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
       const pending = db.prepare("SELECT event FROM desktop_wakeups WHERE agent = ? AND thread = ? AND state = 'pending'")
         .all(a.name, a.desktopThread).map(x => x.event).filter(e => wanted.includes(e));
       if (!pending.length) return;
-      for (const event of pending) update.run('sending', now().toISOString(), null, a.name, a.desktopThread, event);
-      const message = `Memo arrival for ${a.name} (${pending.slice(0, 5).join(', ')}${pending.length > 5 ? ', more pending' : ''}). Run ${join(root, 'scripts/memo')} worker inbox --as ${a.name}. `
+      // The time before the send: a worker that is idle may read its inbox before codex queue returns, and that read
+      // must count as the pickup of this wakeup.
+      const sentAt = now().toISOString();
+      const token = randomBytes(4).toString('hex');
+      for (const event of pending) update.run('sending', sentAt, null, token, a.name, a.desktopThread, event);
+      const message = `Memo arrival for ${a.name} (${pending.slice(0, 5).join(', ')}${pending.length > 5 ? ', more pending' : ''}). Run ${join(root, 'scripts/memo')} worker inbox --as ${a.name} --wakeup ${token}. `
         + `If paused or context_due, stop quietly. Otherwise read the current charter if needed, then use worker read <id> `
         + `and worker checkpoint <id> working before acting. Process one task, checkpoint progress, and reply on its original memo. `
         + `Do not resume a user pause. This is an arrival-triggered wakeup.`;
       try {
         const id = await queue(a.desktopThread, message);
-        for (const event of pending) update.run('queued', now().toISOString(), id, a.name, a.desktopThread, event);
+        for (const event of pending) update.run('queued', sentAt, id, token, a.name, a.desktopThread, event);
       } catch {
         // The child might have queued before failing or timing out. No blind retry.
-        for (const event of pending) update.run('uncertain', now().toISOString(), null, a.name, a.desktopThread, event);
+        for (const event of pending) update.run('uncertain', now().toISOString(), null, token, a.name, a.desktopThread, event);
         return;
       }
     }
@@ -223,16 +233,24 @@ export function createDesktopDispatch({ db, config, root, owner, store = null, m
   // A conservative task/time guard, not a claim to measure Codex tokens.
   const contextDue = (name) => { const w = worker(name); return w.tasks_started >= 8 ||
     Boolean(w.context_started && now().getTime() - Date.parse(w.context_started) >= 24 * 60 * 60000); };
-  function received(name) {
+  // An inbox read is the pickup of the outstanding wakeup only when it gives back that wakeup's token, or when no
+  // wakeup with a token is outstanding (nothing queued, or a wakeup from before tokens). A read without the token in the
+  // middle of a turn is contact only: the wakeup still waits in the Codex queue, and counting it as picked up let the
+  // next wakeup be queued behind it, one for each task of the turn.
+  function received(name, wakeup = null) {
     const a = known(name);
-    setWorker(name, { pickup_at: now().toISOString() });
+    const at = now().toISOString();
+    const tokens = db.prepare("SELECT DISTINCT wakeup FROM desktop_wakeups WHERE agent = ? AND thread = ? AND state IN ('queued', 'sending') AND wakeup IS NOT NULL")
+      .all(a.name, a.desktopThread).map(r => r.wakeup);
+    setWorker(name, tokens.length && !tokens.includes(wakeup) ? { contact_at: at } : { contact_at: at, pickup_at: at });
     settle(a);
   }
-  function inbox(name, offset = 0) {
+  function inbox(name, offset = 0, wakeup = null) {
     if (!Number.isInteger(offset) || offset < 0) throw new MemoError(400, 'Offset must be a nonnegative integer.');
+    if (wakeup !== null && !/^[a-f0-9]{8}$/.test(wakeup)) throw new MemoError(400, 'Wakeup must be the 8-character token of the arrival message.');
     known(name);
     if (worker(name).paused) return { paused: true, to_you: [], results: [], noted: [] };
-    received(name);
+    received(name, wakeup);
     const news = store.news(name);
     const short = m => ({ id: m.id, sender: m.sender, title: (m.title || m.text.split('\n')[0]).slice(0, 160),
       state: m.state, progress: task(name, m.id)?.state || 'ready' });
