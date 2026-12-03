@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Optional. Each day at 10:00, 12:00, 14:00, 16:00 and 18:00 (the clock of this Mac): sends the agent main the memo that refreshes the card "Today's focus" of the Inbox. The agent follows the skill focus-card and writes data/focus-today.json; the server only reads that file. Load this job only if you want the card. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>memo.focus-refresh</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>[MEMO_APP_PATH]/scripts/scheduled.sh</string>
+    <string>memo</string>
+    <string>main</string>
+    <string>Focus card refresh. Follow skills/agent/focus-card/SKILL.md in [VAULT_PATH].</string>
+  </array>
+  <key>WorkingDirectory</key><string>[MEMO_APP_PATH]</string>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>14</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>[MEMO_APP_PATH]/data/scheduled.log</string>
+  <key>StandardErrorPath</key><string>[MEMO_APP_PATH]/data/scheduled.log</string>
+</dict>
+</plist>

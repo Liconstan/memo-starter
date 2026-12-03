@@ -119,6 +119,11 @@ export function openDb(path = ':memory:') {
   if (!db.prepare('PRAGMA table_info(status)').all().some((c) => c.name === 'news_at')) {
     db.exec('ALTER TABLE status ADD COLUMN news_at TEXT');
   }
+  // The current memo of an agent: the memo that its status line names (memo status --as main "Memo 1941: ..."), or
+  // NULL. A memo from the agent to the owner with no --re takes it as its origin (src/agents.js currentMemo).
+  if (!db.prepare('PRAGMA table_info(status)').all().some((c) => c.name === 'memo_id')) {
+    db.exec('ALTER TABLE status ADD COLUMN memo_id INTEGER');
+  }
   // The helpers of an agent: the subagents it started (memo helper --as main start <label> <model>). The Agents page
   // shows them under the agent. A done helper stays for a day, then the next change of the agent's helpers removes it.
   db.exec(`

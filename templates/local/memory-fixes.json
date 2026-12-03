@@ -1,0 +1,7 @@
+{
+  "note": "The switch of the memory fixes: the retrieval checklist in the start text of each agent and in memo checklist, memo who, and the people index. Set one to false to turn it off. The timing log is local/metrics/memory-fixes.jsonl.",
+  "checklist": true,
+  "who": true,
+  "index": true,
+  "since": "[SYNC_START_DATE]"
+}

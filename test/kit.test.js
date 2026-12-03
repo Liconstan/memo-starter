@@ -107,7 +107,7 @@ test('setup with every answer leaves no placeholder in any file it writes, and w
     assert.ok(charter.includes(rule), `the charter has: ${rule}`);
   }
   // The launchd files are valid property lists, with the full path of the app.
-  for (const name of ['memo.server', 'memo.nightly-restart', 'memo.vault-sync', 'memo.daily-review']) {
+  for (const name of ['memo.server', 'memo.nightly-restart', 'memo.vault-sync', 'memo.daily-review', 'memo.focus-refresh', 'memo.db-backup', 'memo.nightly-cleanup']) {
     const plist = join(target, 'my-setup', 'launchd', `${name}.plist`);
     assert.match(readFileSync(plist, 'utf8'), /<string>\/Users\/Shared\/memo-starter\/app\/scripts\//);
     if (process.platform === 'darwin') execFileSync('plutil', ['-lint', plist]);

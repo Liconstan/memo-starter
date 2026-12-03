@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Each night at 2:30 (the clock of this Mac): backs up the Memo database to ~/memo-backups, and to iCloud Drive when that folder exists, and keeps the newest 14. It also writes the free memory and the swap to data/db-backup.log, and sends main one memo when the swap is very high. If your nightly restart is at 2, change the hour here so the two do not run together. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>memo.db-backup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>[MEMO_APP_PATH]/scripts/backup-db.sh</string>
+  </array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>WorkingDirectory</key><string>[MEMO_APP_PATH]</string>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>[MEMO_APP_PATH]/data/db-backup.log</string>
+  <key>StandardErrorPath</key><string>[MEMO_APP_PATH]/data/db-backup.log</string>
+</dict>
+</plist>

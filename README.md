@@ -6,6 +6,8 @@ This kit is a copy of a system that one person runs every day, with her personal
 
 **A placeholder is a name in capitals in square brackets, for example `[YOUR_NAME]` or `[TAILSCALE_HOST]`.** You do not edit them by hand. In step 5 a setup program asks you for each one and fills it in everywhere. After step 5, read the copy of this README that setup makes for you, `my-setup/README.md`: it has your own names, folders and addresses in the place of the placeholders. The full list is in [VARIABLES.md](VARIABLES.md).
 
+**New here? Read [WHERE-EVERYTHING-LIVES.md](WHERE-EVERYTHING-LIVES.md) first.** It is the map of the whole setup: which computer has what, every folder, every scheduled job, where the skills and the settings of the agents are, and the order to set it all up from zero.
+
 ## Two repositories, set up in this order
 
 | Order | Repository | What it is |
@@ -22,6 +24,7 @@ You clone both, side by side in your home folder, in step 4: `~/memo-starter` an
 | `app/` | The Memo app: the Inbox, Agents and System pages, the command `memo`, and the tests. Reference: [app/README.md](app/README.md). |
 | `templates/` | The files of your installation, with placeholders: the two agents, their charter (the rules they follow), their permissions, the workstream codes, and the schedules. |
 | `../second-brain-starter/vault/` | The vault template, from the second repository: the people templates, the playbooks for the nightly sync and the daily review, and the skills. |
+| `WHERE-EVERYTHING-LIVES.md` | The map: every part of a full setup, the computer and the folder it is in, and what starts it. |
 | `PETS.md` | The three pets that stand for the agents on the pages, and their personalities. |
 | `VARIABLES.md`, `variables.json` | Every placeholder: what it means, an example, where it is used, required or optional. |
 | `scripts/configure.mjs` | The setup program (`npm run setup`). |
@@ -280,7 +283,7 @@ If you skip this step, the agents commit on the Mac only, and the System page sh
 
 ## Step 13. The schedule: nightly restart, nightly sync, daily review
 
-Three small jobs run by the clock of this Mac:
+Three main jobs run by the clock of this Mac:
 
 | Job | When | What it does |
 |---|---|---|
@@ -303,6 +306,14 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/memo.daily-review.plist
 To try the sync once now, without waiting for the night: `launchctl kickstart gui/$(id -u)/memo.vault-sync`. The memo shows on the Agents page under `second`. The first runs are slow and use a lot of your plan's limit, because they go back to [SYNC_START_DATE].
 
 To switch a job off: `launchctl bootout gui/$(id -u)/memo.daily-review` (or the name of the other job), and delete its file from `~/Library/LaunchAgents/`.
+
+**Three more jobs, each one optional.** Their files are in `my-setup/launchd/` too. Load one the same way: copy its file to `~/Library/LaunchAgents/`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<name>.plist`.
+
+| Job | When | What it does | Load it when |
+|---|---|---|---|
+| `memo.db-backup` | 2:30 every day | Copies the Memo database to `~/memo-backups` and, when iCloud Drive is on, to its folder `Memo backups`. Checks the copy, keeps the newest 14, and writes the free memory and the swap to `app/data/db-backup.log`. When the swap is over 8 GB it sends `main` one memo. | Always. It is the backup of your memos. |
+| `memo.nightly-cleanup` | 2:45 every day | Quits the foreground apps that are not on a keep list and trims Google Chrome to one tab, so the sync has memory. It never force-quits. | Only on a Mac with little memory (8 GB) that nobody uses at night. Try it first: `sh ~/memo-starter/app/scripts/nightly-cleanup.sh --dry-run` only reports, and macOS asks once for the Automation permission. |
+| `memo.focus-refresh` | 10:00 to 18:00, every 2 hours | Sends `main` the memo "Focus card refresh". By the skill `focus-card` it writes the card **Today's focus** of the Inbox: what you planned for today and the time your time tracker saw on each. | You use a time tracker that has a connector, and you want the card. |
 
 The hours are those of the clock of the Mac. If the Mac is in a different time zone from you, see Part C, "The clock".
 
@@ -392,6 +403,9 @@ If the laptop is the Mac that runs Memo (no Mac mini), Parts A and B are all you
 | **Something you skipped** | The same. The list at the end of setup shows what is still open. An agent that meets a skipped placeholder asks you once by memo and writes your answer into the file. |
 | **The rules of the agents** (the charter) | Open the **System** page, open **Team charter, all agents**, click **Edit**, change the text, click **Save**. The file is `app/local/charters/team.md`. The agents read it at their next start. Keep the section "Rules from you": those are the safety rules. |
 | **What an agent may do without asking** | `app/local/agent-settings.json`: the lists `allow` and `deny`. Then **Stop** and **Start** the agents. |
+| **The check on mail and chat drafts** | The same file has a `hooks` part. Before an agent saves a mail draft or a chat draft, `app/scripts/draft_lint_hook.py` checks it: no link hidden behind words in a mail (the address is written out), no empty draft, no placeholder left in, the right bold and link format for chat. A draft that fails goes back to the agent with the reason, and it drafts again. To have no check, delete the `hooks` part. The rules match the skills `email-reply-drafts` and `slack-message-drafts`: if you change one, change the other. |
+| **How the agents tell people apart and brief helpers** | `memo who <name>` lists the people files a name can mean. `memo checklist <keywords>` prints the block for the brief of a helper. Both are on from the start; the switches are in `app/local/memory-fixes.json`. |
+| **The card of your next tasks** | The nightly sync and the daily review write `app/data/asana-mine.json` from your task manager, and the Inbox shows it as a card. No file, no card. The name of the file is historical: any task manager works. |
 | **How one kind of task is done** (a skill) | On the System page, open the skill and click **Edit**. Or edit `[VAULT_PATH]/skills/agent/<name>/SKILL.md`. Each skill has a section **Settings** with your preferences, for example where a draft goes or which channel an announcement goes to. To add a skill, ask an agent: "Write a skill for how I do X", and correct its draft. The skill `slack-announcement` is an example of a skill for one organisation: change it or delete its folder. |
 | **Your writing voice** | `[VAULT_PATH]/skills/my-writing-voice/SKILL.md` is an empty template. After a few nightly syncs, send an agent the memo that the file suggests. |
 | **Rules for every task** | `[VAULT_PATH]/scripts/lessons.md`, also on the System page as **Shared lessons**. The agents add to it when you correct them. |
@@ -419,19 +433,21 @@ If the laptop is the Mac that runs Memo (no Mac mini), Parts A and B are all you
 | An agent does not answer | It probably waits on a question. Look at the Agents page, or `tmux attach -t memo-main` (leave with Control-b, then d). A message about a usage limit means the account is at its limit until the time it names; send the task to the other agent. |
 | An agent says a connector is missing | Do step 9 for the account of that agent, then **Stop** and **Start** it. |
 | An agent keeps getting "permission denied" for a tool | That is the `deny` list working, or a connector name that does not match (step 9, number 5). |
+| A memo says the swap is high | The Mac is short of memory. Close apps you do not need on it, load `memo.nightly-cleanup` (step 13), and restart the Mac once. If the memo keeps coming, the Mac needs more memory: 16 GB or more is comfortable for two agents and a browser. |
+| An agent says its draft was refused by a check | That is the draft check (see "How to make it yours"). The agent fixes the draft and saves it again; you do nothing. |
 | The nightly sync did not run | `tail -20 ~/memo-starter/app/data/scheduled.log`. Check that the job is loaded: `launchctl list | grep memo`. The Mac must be on and logged in at that hour. |
 | The System page shows "Could not check" for the vault or the code | The vault has no GitHub backup yet (step 12), or your copy of the kit has no `origin`. Nothing else depends on it. |
 | You want a second copy of Memo on the same Mac | Use a different Mac user for it. Two servers under one user share the agent sessions (`memo-main`, `memo-second` in tmux), and each would type into the agents of the other. |
 | Port 3280 is in use | Add `PORT=3290` to `app/.env`, restart the server, and use 3290 in every address, also in the `tailscale serve` line. |
 | You changed a file and setup "kept" it | That is on purpose. To get the kit's version back, delete the file and run `npm run setup` again. |
 
-**Back up your memos.** The memos are in `app/data/memo.db`, and attached images and files in `app/data/images/` and `app/data/files/`. To make a copy of the database: `cd ~/memo-starter/app && sqlite3 data/memo.db ".backup data/memo-backup.db"`. Copy that file and the two folders to a safe place now and then.
+**Back up your memos.** The memos are in `app/data/memo.db`, and attached images and files in `app/data/images/` and `app/data/files/`. The job `memo.db-backup` (step 13) copies the database every night to `~/memo-backups` and to iCloud Drive. To make a copy by hand: `cd ~/memo-starter/app && sqlite3 data/memo.db ".backup data/memo-backup.db"`. The backup job does not copy the two folders: copy them to a safe place now and then.
 
 **Update the kit later.** `cd ~/second-brain-starter && git pull && cd ~/memo-starter && git pull && npm --prefix app ci && npm run setup -- --defaults && launchctl kickstart -k gui/$(id -u)/memo.server`. Your answers, your `app/local/`, your `app/data/` and your vault stay.
 
 **Before you publish or share your copy.** Run `npm run scan` in `~/memo-starter`, and `npm run scan -- ~/second-brain-starter` for the other repository. It looks through every file that git tracks for names, addresses, tokens, phone numbers and home folders, and for the patterns of `app/local/scan-patterns.txt` (your own name, email and host, written there by setup). Share only when it says "clean".
 
-**Remove Memo.** This deletes all memos. In Terminal: `for j in memo.server memo.nightly-restart memo.vault-sync memo.daily-review; do launchctl bootout gui/$(id -u)/$j; rm -f ~/Library/LaunchAgents/$j.plist; done`, then `tmux kill-session -t memo-main; tmux kill-session -t memo-second`, then `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve reset`. Move `~/memo-starter` to the Trash. The vault at `[VAULT_PATH]` is yours to keep.
+**Remove Memo.** This deletes all memos. In Terminal: `for j in memo.server memo.nightly-restart memo.vault-sync memo.daily-review memo.db-backup memo.nightly-cleanup memo.focus-refresh; do launchctl bootout gui/$(id -u)/$j; rm -f ~/Library/LaunchAgents/$j.plist; done`, then `tmux kill-session -t memo-main; tmux kill-session -t memo-second`, then `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve reset`. Move `~/memo-starter` to the Trash. The vault at `[VAULT_PATH]` is yours to keep.
 
 # What is not in the kit
 

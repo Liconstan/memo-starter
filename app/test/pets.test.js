@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PETS, petOf, FEELINGS, FEELING_WORDS, TIRED_AT, OVERLOADED_MEMOS, OVERLOADED_HELPERS, HAPPY_MS, THANKS, mostUsed, atSpendLimit, recentThanks, feelingOf, sizeOf, upsetOf, rowLabel, rowFeeling, SIZE_WORDS, UPSET_WORDS, artUrl, artPicture,
+import { PETS, petOf, FEELINGS, FEELING_WORDS, TIRED_AT, OVERLOADED_MEMOS, OVERLOADED_HELPERS, HAPPY_MS, THANKS, mostUsed, atSpendLimit, petEnergy, petAura, recentThanks, feelingOf, sizeOf, upsetOf, rowLabel, rowFeeling, SIZE_WORDS, UPSET_WORDS, artUrl, artPicture,
   excitedOf, EXCITED_IMPACT, EXCITED_EFFORTS, cuddleMoment, CUDDLE_EVERY_MS, CUDDLE_ONE_IN, waitLevel, WAIT_LEVEL_MS } from '../ui/pets.js';
 import { createPetArt, PET_ROUTE, TYPES, ANIMATED, isAnimated } from '../src/pets.js';
 import { mannerOf, rowMarks, pictureMarks, pictureSources, REDUCED_MOTION } from '../ui/petview.js';
+import { savedGraphics, chosenPicture, PET_GRAPHICS } from '../ui/petview.js';
 import { makeApp, call, ROOT } from './helpers.js';
 
 const now = new Date('2026-11-10T08:00:00Z');
@@ -130,27 +131,26 @@ test('overloaded: 5 open memos to it, or 3 helpers that run', () => {
   assert.equal(feel({ ...idle, open_to: 6, activity: 'working' }).key, 'overloaded');
 });
 
-test('tired: a window of the account at 80 percent or more, with the percent in the reason; stale figures do not count', () => {
-  const tired = { ...idle, usage: { ...idle.usage, week: { percent: 86, resets_at: ahead(48 * HOUR) } } };
-  assert.deepEqual(feel(tired), { key: 'tired', label: 'Tired', reason: 'account at 86 percent (week)', title: 'Tired: account at 86 percent (week)' });
-  assert.equal(feel({ ...idle, usage: { ...idle.usage, session: { percent: 79, resets_at: ahead(HOUR) } } }).key, 'sleeping', '79 is not tired');
-  assert.equal(feel({ ...idle, usage: { ...idle.usage, models: [{ name: 'Fable', percent: 91, resets_at: ahead(HOUR) }] } }).reason, 'account at 91 percent (Fable)');
-  assert.equal(feel({ ...idle, usage: { ...idle.usage, session: { percent: 97, resets_at: ahead(HOUR) } } }).reason, 'account at its limit, session at 97 percent');
-  assert.equal(feel({ ...tired, usage: { ...tired.usage, at: ago(25 * 60000) } }).key, 'sleeping', 'figures older than 20 minutes are unknown');
-  assert.equal(feel({ ...tired, usage: { ...tired.usage, week: { percent: 86, resets_at: ago(1000) } } }).key, 'sleeping', 'a reset that passed');
-  assert.equal(feel({ ...idle, usage: null }).key, 'sleeping');
-  assert.equal(feel({ ...idle, usage: { at: ago(1000), session: null, week: null, models: [], error: 'x' } }).key, 'sleeping');
-  // The OpenAI figures of the desktop worker: windows with a label, and credits.
-  const codex = { provider: 'openai', at: ago(1000), session: null, week: null, models: [], windows: [{ key: 'codex-primary', label: 'Session', percent: 30, resets_at: ahead(HOUR) }, { key: 'codex-secondary', label: 'Week', percent: 84, resets_at: ahead(HOUR) }], credits_by_limit_id: { codex: { hasCredits: true, unlimited: null, balance: null } } };
-  assert.deepEqual(mostUsed(codex, now), { name: 'Week', percent: 84 });
-  const gpt = { name: 'gpt', kind: 'remote', runtime: 'codex-desktop', online: true, activity: 'idle', open_to: 0, open_from: 0 };
-  assert.equal(feel({ ...gpt, usage: codex }).title, 'Tired: account at 84 percent (Week)');
+test('energy uses session and week; Fable controls only the aura', () => {
+  const usage = { ...idle.usage, session: { percent: 24, resets_at: ahead(HOUR) }, week: { percent: 78, resets_at: ahead(HOUR) }, models: [{ name: 'Fable', percent: 100, resets_at: ahead(HOUR) }] };
+  assert.equal(petEnergy(usage, now).level, 'tired');
+  assert.equal(Math.round(petEnergy(usage, now).score), 17);
+  assert.equal(petAura(usage, now), 0);
+  assert.match(feel({ ...idle, usage }).reason, /17% energy/);
+  assert.equal(feel({ ...idle, usage: { ...idle.usage, models: usage.models } }).key, 'sleeping', 'Fable alone does not make the pet tired');
+  assert.equal(petEnergy({ ...usage, session: { percent: 0 }, week: { percent: 0 } }, now).level, 'fresh');
+  assert.equal(petEnergy({ ...usage, session: { percent: 30 }, week: { percent: 30 } }, now).level, 'steady');
+  assert.equal(petEnergy({ ...usage, session: { percent: 95 }, week: { percent: 50 } }, now).level, 'exhausted');
+  assert.equal(petEnergy({ ...usage, at: ago(25 * 60000) }, now), null);
+  assert.equal(petEnergy({ ...usage, week: { percent: 78, resets_at: ago(1000) } }, now), null);
+  assert.equal(petAura({ ...usage, models: [] }, now), null);
+  assert.equal(petAura({ ...usage, models: [{ name: 'Fable', percent: 50 }] }, now), .5);
+  assert.equal(petAura({ ...usage, models: [{ name: 'Fable', percent: null }] }, now), null);
+  const codex = { at: ago(1000), windows: [{ key: 'codex-primary', percent: 30 }, { key: 'codex-secondary', percent: 84 }] };
+  assert.equal(Math.round(petEnergy(codex, now).score), 11);
   assert.equal(atSpendLimit({ credits_by_limit_id: { codex: { hasCredits: false, unlimited: null } } }), true);
-  assert.equal(atSpendLimit({ credits_by_limit_id: { codex: { hasCredits: false, unlimited: true } } }), false);
-  assert.equal(atSpendLimit(idle.usage), false, 'the Claude figures have no spend data');
-  assert.equal(feel({ ...gpt, usage: { ...codex, windows: [], credits_by_limit_id: { codex: { hasCredits: false, unlimited: null } } } }).title, 'Tired: at a spend limit');
-  // Tired goes before overloaded, waiting and working.
-  assert.equal(feel({ ...tired, open_to: 7, activity: 'working' }).key, 'tired');
+  assert.equal(feel({ ...idle, helpers: [{ running: true }], open_from: 1 }).key, 'working');
+  assert.equal(feel({ ...idle, helpers: [{ running: false }], open_from: 1 }).key, 'waiting');
 });
 
 test('upset: blocked on a permission question or a sign-in, an unconfirmed wakeup, or a failed helper; it goes first', () => {
@@ -247,6 +247,29 @@ test('src/pets.js lists the folder by agent and feeling, and gives the file of t
   assert.equal(none.file('main', 'any'), null);
 });
 
+test('Christmas art takes precedence in Los Angeles December, with regular art for missing poses and January', () => {
+  const dir = petsFolder();
+  const holiday = join(dir, 'seasonal', 'christmas');
+  mkdirSync(holiday, { recursive: true });
+  const GIF = Buffer.from('474946383961', 'hex');
+  writeFileSync(join(dir, 'main-tired.png'), Buffer.concat([PNG, Buffer.from('t')]));
+  writeFileSync(join(holiday, 'main.gif'), GIF);
+  writeFileSync(join(holiday, 'main.png'), Buffer.concat([PNG, Buffer.from('c')]));
+  writeFileSync(join(holiday, 'main-working.gif'), Buffer.concat([GIF, Buffer.from('w')]));
+  writeFileSync(join(holiday, 'main-working.png'), Buffer.concat([PNG, Buffer.from('W')]));
+  let at = Date.parse('2026-12-01T07:59:50Z'); // November 30 in Los Angeles
+  const art = createPetArt({ dir, now: () => new Date(at) });
+  assert.equal(art.file('main', 'working').type, 'image/png');
+  at = Date.parse('2026-12-01T08:00:01Z');
+  assert.equal(art.file('main', 'working').type, 'image/gif');
+  assert.deepEqual(art.of('main').animated, ['any', 'working']);
+  assert.deepEqual(art.of('main').still, ['any', 'working']);
+  assert.deepEqual(art.file('main', 'working', { still: true }).bytes, readFileSync(join(holiday, 'main-working.png')));
+  assert.deepEqual(art.file('main', 'tired').bytes, readFileSync(join(dir, 'main-tired.png')), 'missing seasonal feeling uses the regular pose');
+  at = Date.parse('2027-01-01T08:00:01Z');
+  assert.equal(art.file('main', 'working').type, 'image/png');
+});
+
 test('the route /ui/pet/<agent>/<feeling> gives a picture of the folder, with no token, and nothing else', async () => {
   assert.equal(PET_ROUTE, '/ui/pet/:agent/:feeling');
   const dir = petsFolder();
@@ -281,12 +304,12 @@ test('the two pages draw the pets, and the modules are served', async () => {
   assert.match(await text('/ui/petview.js'), /export function petView/);
   const inbox = await text('/inbox');
   assert.match(inbox, /import \{ petView, rowPet \} from '\/ui\/petview\.js'/);
-  assert.match(inbox, /const pet = memo\.sender === 'cam' \? null : rowPet\(memo, el, \{ art: artOf\(memo\.sender\), today: todayIn\(zone\) \}\);/);
+  assert.match(inbox, /const pet = memo\.sender === 'cam' \? null : rowPet\(memo, el, \{ art: artOf\(memo\.sender\), today: todayIn\(zone\), graphics \}\);/);
   assert.match(inbox, /return pet \? \[pet\] : \[levelChip\(memo\), el\('span', \{ className: 'effort' \}, memo\.effort\)\];/);
   assert.match(inbox, /feelingLine\(pet\.feeling\)/);
   const agents = await text('/agents');
   assert.match(agents, /import \{ petView \} from '\/ui\/petview\.js'/);
-  assert.match(agents, /petView\(agent, el, \{ size: 3 \}\)\.node/);
+  assert.match(agents, /petView\(agent, el, \{ size: 4\.4, graphics \}\)\.node/);
   const css = readFileSync(join(ROOT, 'ui', 'common.css'), 'utf8');
   assert.match(css, /\.pet \{ display: inline-flex/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n(?:  \/\*[^]*?\*\/\n)?  \.pet-art, \.pet-art \* \{ animation: none !important; \}/);
@@ -446,7 +469,7 @@ test('a picture moves by the classes of its pet, with the overlay, and holds sti
   const view = readFileSync(join(ROOT, 'ui', 'petview.js'), 'utf8');
   assert.match(view, /const over = overlayOf\(pictureMarks\(marks\)\);/);
   assert.match(view, /frame\.replaceWith\(drawing\); over\?\.remove\(\); art\.classList\.remove\('has-pic', 'animated'\);/);
-  assert.match(view, /picOrDrawing\(el, artPicture\(agent\.name, feeling\.key, agent\.art\), drawing, size, manner\.extras\)/);
+  assert.match(view, /picOrDrawing\(el, chosenPicture\(artPicture\(agent\.name, feeling\.key, agent\.art\), graphics\), drawing, size, manner\.extras\)/);
 });
 
 // The animated pictures: a .webp or a .gif with the same stems as the still ones. The bytes are only the first bytes
@@ -597,7 +620,7 @@ test('an animated picture gets no movement and no pose from the CSS, and keeps i
   assert.match(view, /if \(picture\.animated\) art\.classList\.add\('animated'\);/);
   assert.match(view, /const frame = el\('picture', \{\}, \.\.\.pictureSources\(picture\)\.map\(\(source\) => el\('source', source\)\), img\);/);
   assert.match(view, /img\.src = picture\.src;/);
-  assert.match(view, /picOrDrawing\(el, artPicture\(memo\.sender, feeling\.key, art\), drawing,/);
+  assert.match(view, /picOrDrawing\(el, chosenPicture\(artPicture\(memo\.sender, feeling\.key, art\), graphics\), drawing,/);
 });
 
 test('the pet of a row takes its mood from the memo, the first rule that applies', () => {
@@ -629,5 +652,49 @@ test('a row of the Inbox has no tags and no circle of the sender; the keys of th
   for (const [key, code] of [['r', "event.key === 'r'"], ['a', "event.key === 'a'"], ['/', "event.key === '/'"], ['esc', "event.key === 'Escape'"], ['1', '/^[1-9]$/.test(event.key)'], ['w', "event.key === 'w'"], ['j', "event.key === 'j'"]]) {
     assert.ok(inbox.includes(`<kbd>${key}</kbd>`), `the card names ${key}`);
     assert.ok(inbox.includes(code), `the page handles ${key}`);
+  }
+});
+
+// Memo 1612: she picked the rainbow aura on the Agents page and the Inbox kept the soft glow, because only the Agents
+// page read the saved look. One read for both pages (savedGraphics), and the Inbox reads again on a storage event.
+test('the saved look of the pets: one read for every page, with the defaults for a bad or unreadable value', () => {
+  const storage = (values) => ({ getItem: (key) => values[key] ?? null });
+  assert.deepEqual(savedGraphics(storage({})), { aura: 'glow', art: 'picture', motion: 'on' });
+  assert.deepEqual(savedGraphics(storage({ 'memo-pet-aura': 'rainbow', 'memo-pet-art': 'drawing', 'memo-pet-motion': 'off' })), { aura: 'rainbow', art: 'drawing', motion: 'off' });
+  // A value that is not in the list keeps the default, each key by itself.
+  assert.deepEqual(savedGraphics(storage({ 'memo-pet-aura': 'fire', 'memo-pet-art': 'on', 'memo-pet-motion': 'off' })), { aura: 'glow', art: 'picture', motion: 'off' });
+  for (const aura of PET_GRAPHICS.aura) assert.equal(savedGraphics(storage({ 'memo-pet-aura': aura })).aura, aura);
+  // A private window throws, and Node has no storage: the defaults.
+  assert.deepEqual(savedGraphics({ getItem() { throw new Error('denied'); } }), { aura: 'glow', art: 'picture', motion: 'on' });
+  assert.deepEqual(savedGraphics(null), { aura: 'glow', art: 'picture', motion: 'on' });
+  assert.doesNotThrow(() => savedGraphics());
+});
+
+test('the picture of a pet follows the artwork and the movement she picked', () => {
+  const moving = { src: '/pets/a.gif', animated: true, still: '/pets/a.png' };
+  const plain = { src: '/pets/b.png', animated: false };
+  assert.equal(chosenPicture(moving, {}), moving);
+  assert.equal(chosenPicture(moving, { art: 'drawing' }), null);
+  assert.deepEqual(chosenPicture(moving, { motion: 'off' }), { src: '/pets/a.png', animated: false });
+  assert.equal(chosenPicture({ src: '/pets/c.gif', animated: true }, { motion: 'off' }), null);
+  assert.equal(chosenPicture(plain, { motion: 'off' }), plain);
+  assert.equal(chosenPicture(null, { motion: 'off' }), null);
+});
+
+test('the Inbox and the Agents page draw the pets with the saved look (memo 1612)', async () => {
+  const { app } = makeApp();
+  const text = async (path) => (await app.request(path)).text();
+  const inbox = await text('/inbox');
+  assert.match(inbox, /import \{ savedGraphics \} from '\/ui\/petview\.js'/);
+  assert.match(inbox, /let graphics = savedGraphics\(\);/);
+  assert.match(inbox, /petView\(a, el, \{ size: onPhone \? 2\.7 : 3\.3, words: false, graphics \}\)/);
+  assert.match(inbox, /headPet\(memo, el, \{ art: artOf\(memo\.sender\), today: todayIn\(zone\), graphics \}\)/);
+  assert.match(inbox, /addEventListener\('storage', \(event\) => \{ if \(event\.key === null \|\| event\.key\.startsWith\('memo-pet-'\)\) readGraphics\(\); \}\)/);
+  const agents = await text('/agents');
+  assert.match(agents, /const graphics = savedGraphics\(\);/);
+  // The select of each choice offers the values of the list, in its order.
+  for (const [key, values] of Object.entries(PET_GRAPHICS)) {
+    const select = agents.match(new RegExp(`<select id="pet-${key}">(.*?)</select>`))[1];
+    assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), values);
   }
 });

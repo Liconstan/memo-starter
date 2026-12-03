@@ -38,7 +38,15 @@
 </section>
 <div class="columns">
   <div class="col-main">
-    <section class="card"><div class="card-head"><h2>All agents</h2></div><main id="list"></main></section>
+    <section class="card"><div class="card-head"><h2>All agents</h2></div>
+      <details class="pet-options"><summary>Pet appearance</summary>
+        <p class="dim">Energy uses session left × week left: fresh above 60%, steady above 30%, tired above 10%, exhausted at 10% or less. The aura shows Fable remaining; unavailable figures have no aura. Choices stay on this device.</p>
+        <div class="pet-options-row">
+          <label>Aura <select id="pet-aura"><option value="glow">Soft glow</option><option value="halo">Golden halo</option><option value="ring">Color ring</option><option value="stars">Stars</option><option value="rainbow">Rainbow</option><option value="moon">Moonlight</option><option value="hearts">Hearts</option><option value="sparkle">Sparkles</option><option value="none">None</option></select></label>
+          <label>Artwork <select id="pet-art"><option value="picture">Illustrations</option><option value="drawing">Simple drawings</option></select></label>
+          <label>Movement <select id="pet-motion"><option value="on">Animated</option><option value="off">Still</option></select></label>
+        </div>
+      </details><main id="list"></main></section>
     <!-- The one-time setup link of the GitHub Pages Inbox. Shown only when this computer syncs with the GitHub Inbox. -->
     <section class="card setup-phone" id="setup-phone" hidden>
       <div class="card-head"><h2>Set up phone</h2></div>
@@ -75,11 +83,28 @@ import { render as markdown } from '/ui/markdown.js';
 import { stateWord, waitingLists, statusLine, helperGroups, finishedWords } from '/ui/agentstate.js';
 // The names the pages show for the agents (memo 1408).
 import { displayName } from '/ui/agentstate.js';
+// The state with the helpers of an idle agent: "Idle, 1 helper working".
+import { stateWords } from '/ui/agentstate.js';
 import { blockedView } from '/ui/blocked.js';
 import { usageView, startCountdowns } from '/ui/usage.js';
 import { petView } from '/ui/petview.js';
+// Her saved look of the pets, the same read as on the Inbox (memo 1612).
+import { savedGraphics, PET_GRAPHICS_KEY } from '/ui/petview.js';
 
 const list = document.getElementById('list');
+const graphics = savedGraphics();
+for (const key of Object.keys(graphics)) {
+  const field = document.getElementById(`pet-${key}`);
+  field.value = graphics[key];
+  field.addEventListener('change', () => { graphics[key] = field.value; try { localStorage.setItem(PET_GRAPHICS_KEY(key), field.value); } catch {} load(); });
+}
+// A choice made in another tab of this page shows here too.
+window.addEventListener('storage', (event) => {
+  if (event.key !== null && !event.key.startsWith('memo-pet-')) return;
+  Object.assign(graphics, savedGraphics());
+  for (const key of Object.keys(graphics)) document.getElementById(`pet-${key}`).value = graphics[key];
+  load();
+});
 document.getElementById('owner-avatar').replaceWith(ownerAvatar('__OWNER__'));
 // Day and night by the sun, with the Theme button in the side bar (memo 1407, ui/theme.js). A server from before that
 // file does not give it: then the page keeps the theme of the device.
@@ -91,13 +116,19 @@ const inboxHref = document.querySelector('.side-nav a.nav').getAttribute('href')
 // Working while it runs a turn, Stopped when its session is not there.
 function state(agent) {
   if (agent.kind === 'short') return `Last run: ${age(agent.updated)}`;
+  if (agent.dispatch?.paused) return 'Paused: no wakeups are queued until memo resume';
+  if (agent.dispatch?.context_due) return 'Context handoff required: checkpoint and bind a fresh chat';
+  if (agent.dispatch?.progress_stale) return 'Progress checkpoint is over 15 minutes old: inspect before retrying';
   if (agent.dispatch?.state === 'uncertain') return 'Wakeup needs inspection: delivery was not confirmed; no automatic retry';
+  if (agent.dispatch?.unpicked && !agent.online) return `No recent contact: a queued wakeup waits since ${age(agent.dispatch.unpicked)}`;
   if (agent.runtime === 'codex-desktop') return agent.online
-    ? `${stateWord(agent)}, in the Codex desktop app`
+    ? `${stateWords(agent)}, in the Codex desktop app`
     : 'No recent contact: desktop work wakes when a memo arrives';
   if (agent.kind === 'remote' && !agent.online) return `Offline${agent.contact ? `, last contact ${age(agent.contact)}` : ''}`;
   if (agent.stopping_since) return 'Stopping, waits for the recap';
   const word = stateWord(agent);
+  // Idle while its own helpers run: "Idle, 1 helper working" in the place of "Idle, waits for memos".
+  if (stateWords(agent) !== word) return stateWords(agent);
   if (word === 'Idle') return agent.kind === 'remote' ? 'Idle, waits for memos on a different computer' : 'Idle, waits for memos';
   if (word === 'Working') return agent.kind === 'remote' ? 'Working, on a different computer' : 'Working';
   return word;
@@ -150,10 +181,10 @@ function view(agent) {
   const on = agent.running || agent.online;
   // The pet of the agent with its feeling in the place of the letter (memo 1242, ui/petview.js): the drawing, then
   // the word of the feeling with the reason as its tooltip, "Tired: account at 86 percent".
-  const parts = [el('div', { className: 'memo-head' }, petView(agent, el, { size: 3 }).node,
+  const parts = [el('div', { className: 'memo-head' }, petView(agent, el, { size: 4.4, graphics }).node,
     // The model of the agent's own session, "Opus 5.5", from its agents.json entry through the server (memo 1159).
     el('div', { className: 'meta' }, el('span', { className: 'sender', title: `Agent ${agent.name}` }, displayName(agent.name)), agent.model ? el('span', { className: 'model', title: 'The model of this agent' }, agent.model) : '', ` ${state(agent)}`),
-    el('span', { className: word === 'Idle' ? 'state idle' : on ? 'state on' : 'state', title: word || (on ? 'On' : 'Off'), style: 'margin-left:auto;margin-top:0' }))];
+    el('span', { className: word === 'Idle' ? 'state idle' : on ? 'state on' : 'state', title: stateWords(agent) || (on ? 'On' : 'Off'), style: 'margin-left:auto;margin-top:0' }))];
   // The status line and how long ago the agent set it, the same words as the Inbox strip (ui/agentstate.js statusLine).
   if (agent.kind !== 'short') {
     const line = statusLine(agent, age);

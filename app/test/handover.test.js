@@ -62,9 +62,10 @@ test('the owner gets one short memo per batch, with the codes, the titles and th
   assert.equal(memo.impact, 1);
   assert.equal(memo.effort, 'micro');
   assert.equal(memo.ws, 'SYS');
-  assert.equal(memo.title, 'Handover from main to second');
-  assert.match(memo.text, /^main reached its session limit\. It is at 96 percent until Fri 7:00 AM\./);
-  assert.match(memo.text, /So 2 memos you sent main went to second\. main had not started them, and second is below its limit\./);
+  // The words say the names the pages show for the agents; the sender above stays the id.
+  assert.equal(memo.title, 'Handover from Peeve to Darkness');
+  assert.match(memo.text, /^Peeve reached its session limit\. It is at 96 percent until Fri 7:00 AM\./);
+  assert.match(memo.text, /So 2 memos you sent Peeve went to Darkness\. Peeve had not started them, and Darkness is below its limit\./);
   assert.match(memo.text, /- OPS-1: Gusto invoice/);
   assert.match(memo.text, new RegExp(`- Memo ${two.id}: Draft the thank-you email to the donor\\.`));
   assert.doesNotMatch(memo.text, /[()]/);

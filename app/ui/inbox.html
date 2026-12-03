@@ -95,6 +95,18 @@
     <section class="card dash-card" id="skill-suggest" aria-labelledby="h-suggest" hidden><div class="card-head"><h2 id="h-suggest"><span class="skill-star" aria-hidden="true">✦</span>Skill Suggestion</h2></div>
       <div id="skill-suggest-body"></div>
     </section>
+    <!-- Today's focus (SYS-183, ui/dash.js focusCard): what she is to do today, from Asana, the memos and the calendar,
+         with the time the time tracker tracked on each thing. An agent writes the list (data/focus-today.json); the page only
+         reads it, and hides the card when the file is of another day. Not on the GitHub copy. -->
+    <section class="card dash-card focus-card" id="focus-card" aria-labelledby="h-focus" hidden><div class="card-head"><h2 id="h-focus">Today's focus</h2></div>
+      <div id="focus-body"></div>
+    </section>
+    <!-- Asana: due next (memo 1623, ui/dash.js asanaCard): her open Asana tasks with a due date, the soonest first and
+         the overdue ones at the top, each a link to Asana. The agents write the list (data/asana-mine.json); the page
+         only reads it. Not on the GitHub copy: no task leaves the computer. -->
+    <section class="card dash-card asana-card" id="asana-card" aria-labelledby="h-asana" hidden><div class="card-head"><h2 id="h-asana">Asana: due next</h2></div>
+      <div id="asana-body"></div>
+    </section>
     <section class="card today"><div class="card-head"><h2><button id="today-toggle" type="button" aria-expanded="true" aria-controls="today-body">Today</button></h2>
       <button type="button" class="cal-now-btn" id="cal-manage" aria-expanded="false" aria-controls="cal-setup" title="Add or remove a calendar" hidden>Calendars</button></div>
       <div id="today-body">
@@ -194,7 +206,7 @@ import { render as markdown, summary } from '/ui/markdown.js';
 import { enterSends, fieldHeight } from '/ui/keys.js';
 import { withFeedback } from '/ui/feedback.js';
 import { FIRST_HOUR, layout, hourRange, eventLabel, eventDetails, timeRange, hourLabel, dayLabel, zoneLabel, minuteOf } from '/ui/calendar.js';
-import { focusTitle, readAdhd, saveAdhd, MINIMAL_WIDGETS, MINIMAL_ALWAYS, readMinimal, saveMinimal, setMinimal, minimalClasses, minimalMemos, loadPrefs, savePrefs, savedWords } from '/ui/filter.js';
+import { readAdhd, saveAdhd, MINIMAL_WIDGETS, MINIMAL_ALWAYS, readMinimal, saveMinimal, setMinimal, minimalClasses, minimalMemos, minimalTitle, loadPrefs, savePrefs, savedWords } from '/ui/filter.js';
 import { shownMemos, step, countText, filterChoices, tabTitle, tagSuggestions, todayIn, addDays, nextMonday, dueWarning, COMPACT_NOTE, compactAsked, shownNotes, isUgh, ughTitle, UGH_WORDS } from '/ui/filter.js';
 import { DRAFTS_KEY, SAVE_AFTER_MS, SAVE_AFTER_LEDGER_MS, DRAFT_POLL_MS, DRAFT_POLL_LEDGER_MS, TYPING_MS, parseDrafts, mergeDrafts, pruneDrafts, draftText, nextStamp, caretAfter } from '/ui/drafts.js';
 import { stateWord, pickAgent, fableShortNote, pickWords, helperMemoId, statusLine, helperGroups, finishedWords } from '/ui/agentstate.js';
@@ -205,8 +217,37 @@ import { blockedView } from '/ui/blocked.js';
 import { recentMarks, MARK_WORDS } from '/ui/recent.js';
 import { petView, rowPet } from '/ui/petview.js';
 import { headPet } from '/ui/petview.js';
+// Her saved look of the pets from the Agents page, "Pet appearance" (memo 1612).
+import { savedGraphics } from '/ui/petview.js';
 
 const queue = document.getElementById('queue');
+// A load of the page starts at its top (memo 1749): the browser does not go back to the old place of the scroll, which
+// is another part of the page after the list changed. On a phone that was the cards under the list.
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+// The place of the list on the screen through a new list (memo 1749). The first row on the screen stays where it is.
+// When that row is gone (a memo she answered or closed), the next row that stays takes its place; with no row after
+// it, the end of the list comes to the bottom of the screen. So the cards under the list never jump into view.
+// Nothing moves when the list is not on the screen. The function that comes back runs after the new list is drawn.
+const rowKey = (n) => n.dataset.id ?? `tick-${n.dataset.tick}`;
+function holdPlace() {
+  if (queue.hidden || !scrollY) return () => {};
+  const olds = [...queue.children].map((n) => ({ key: rowKey(n), rect: n.getBoundingClientRect() }));
+  const first = olds.findIndex((o) => o.rect.bottom > 0);
+  if (first < 0 || olds[first].rect.top >= innerHeight) return () => {};
+  return () => {
+    if (queue.hidden) return;
+    const rows = new Map([...queue.children].map((n) => [rowKey(n), n]));
+    const at = olds.findIndex((o, i) => i >= first && rows.has(o.key));
+    if (at >= 0) {
+      const node = rows.get(olds[at].key);
+      scrollBy({ top: node.getBoundingClientRect().top - olds[first].rect.top, behavior: 'instant' });
+      if (at !== first) node.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+      return;
+    }
+    const end = (queue.lastElementChild || queue.closest('.card')).getBoundingClientRect().bottom;
+    if (end < innerHeight) scrollBy({ top: end - innerHeight + 12, behavior: 'instant' });
+  };
+}
 const capture = document.getElementById('capture');
 let memos = [];
 let fired = {}; // memo id -> the time of her latest action tied to the memo (memo 1236), from the server
@@ -258,10 +299,12 @@ const DRAFT_POLL = globalThis.MEMO_LEDGER ? DRAFT_POLL_LEDGER_MS : DRAFT_POLL_MS
 // field keeps its text whatever the server has.
 const busy = (id) => Date.now() - (typedAt.get(id) || 0) < TYPING_MS || saveTimers.has(id);
 function keepDrafts() { try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts)); } catch { /* a private window */ } }
-// The small line under the reply field: Saving…, Draft saved, or Draft kept on this device (the server did not answer).
+// The small line in the bottom right corner of the reply field: Saving…, Draft saved, or Draft kept on this device
+// (the server did not answer). It lies over the field and stays in the page when empty (class off: not visible), so
+// it never moves the Reply button (memo 2072).
 function draftHint(id, text) {
   const node = nodeOf(id)?.querySelector('.draft-hint');
-  if (node) { node.textContent = text; node.hidden = !text; }
+  if (node) { node.textContent = text; node.classList.toggle('off', !text); }
 }
 // The ids are text here, as the keys of the drafts object: "12", or "t-..." for a memo from the cloud agent.
 function setDraft(memoId, text) {
@@ -507,14 +550,26 @@ const levelChip = (memo) => el('span', { className: `lvl ${level(memo.impact)}`,
 // The impact cell of a row: the pet of the sending agent, sized by the impact and bothered by the effort, in the mood
 // of the memo (ui/pets.js rowFeeling; ui/petview.js rowPet), with a label that says the numbers; the plain numbers for a memo from the owner, or one with no impact.
 const artOf = (name) => agents.find((a) => a.name === name)?.art ?? null;
+// The look of the pets she picked on the Agents page (memo 1612: the Inbox drew the default look whatever she picked):
+// the aura of the agent cards, and the artwork and the movement of every pet of this page. A change in another tab
+// comes with the storage event (key null: the storage was cleared), and a page back from the page cache reads again.
+let graphics = savedGraphics();
+function readGraphics() {
+  const next = savedGraphics();
+  if (Object.keys(next).every((key) => next[key] === graphics[key])) return;
+  graphics = next;
+  render();
+}
+window.addEventListener('storage', (event) => { if (event.key === null || event.key.startsWith('memo-pet-')) readGraphics(); });
+window.addEventListener('pageshow', (event) => { if (event.persisted) readGraphics(); });
 function impactCell(memo) {
-  const pet = memo.sender === '__OWNER__' ? null : rowPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone) });
+  const pet = memo.sender === '__OWNER__' ? null : rowPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone), graphics });
   return pet ? [pet] : [levelChip(memo), el('span', { className: 'effort' }, memo.effort)];
 }
 // The sender in the head of an open memo (memo 1420): the pet of the agent, the same art as in its row; the letter in
 // a circle for the owner and for a sender with no pet (ui/petview.js headPet, hasPet).
 function senderMark(memo) {
-  const pet = memo.sender === '__OWNER__' ? null : headPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone) });
+  const pet = memo.sender === '__OWNER__' ? null : headPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone), graphics });
   return pet || avatar(displayName(memo.sender));
 }
 // The due date as a short word: Overdue, Today, Tomorrow, or the date.
@@ -595,7 +650,8 @@ function view(memo, readOnly = false) {
   area.addEventListener('focus', () => select(memo.id));
   // The field loses the focus: the draft goes to the server now.
   area.addEventListener('blur', () => { if (saveTimers.has(String(memo.id))) saveDraft(memo.id); });
-  const hint = el('div', { className: 'draft-hint dim', hidden: !draftText(drafts, memo.id) || unsaved.has(String(memo.id)) }, 'Draft saved');
+  const hint = el('div', { className: 'draft-hint dim' }, 'Draft saved');
+  hint.classList.toggle('off', !draftText(drafts, memo.id) || unsaved.has(String(memo.id)));
   hint.setAttribute('role', 'status');
   area.addEventListener('keydown', (event) => {
     // Command-Return sends the reply, with the same signs on the Reply button as a click.
@@ -614,6 +670,11 @@ function view(memo, readOnly = false) {
   const laterPanel = postponePicker(memo);
   const toggle = (panel, other) => { other.hidden = true; panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector('input, button')?.focus(); };
   const mark = markOf(memo);
+  // The buttons that send are off while an image goes to the server. The hint goes into the box of the field, over
+  // its bottom right corner, so it takes no room of its own (memo 2072).
+  const field = attach(area, thumbs, (busy) => { for (const b of sendButtons) b.disabled = busy; });
+  field.classList.add('hinted');
+  field.append(hint);
   const node = el('article', { className: `memo${memo.id === selected ? ' selected' : ''}${mark ? ` ${mark}` : ''}` },
     el('div', { className: 'memo-head' }, senderMark(memo), wsChip(memo), el('div', { className: 'meta' }, el('span', { className: 'sender' }, displayName(memo.sender)), facts), markChip(memo), ughChip(memo), tag),
     memo.title ? el('div', { className: 'name' }, el('b', {}, memo.title), memo.next ? el('span', { className: 'dim' }, ` · Next: ${memo.next}`) : '') : '',
@@ -643,10 +704,8 @@ function view(memo, readOnly = false) {
       shownNotes(memo).length ? el('div', { className: 'notes' }, ...shownNotes(memo).map((n) => el('div', { className: 'note' },
         el('div', { className: 'who' }, el('b', {}, displayName(n.author)), ` · ${age(n.created)}${n.author === '__OWNER__' && !n.read ? ' · not read yet' : ''}`),
         el('div', { className: 'md' }, ...markdown(n.text, el))))) : ''),
-    // The buttons that send are off while an image goes to the server.
-    attach(area, thumbs, (busy) => { for (const b of sendButtons) b.disabled = busy; }),
+    field,
     thumbs,
-    hint,
     el('div', { className: 'row' },
       ...sendButtons,
       el('span', { className: 'spacer' }),
@@ -1096,7 +1155,8 @@ async function markSeen(id) {
 const nodeOf = (id) => [...queue.children].find((n) => n.dataset.id === String(id));
 function goTo(id) {
   // With ADHD mode off the list has three memos (memo 1513). A link to another memo wins: the whole Inbox shows for
-  // this visit (the saved choice stays), so the memo she asked for is there.
+  // this visit (the saved choice stays), so the memo she asked for is there. With "All memos" picked (memo 1768) the
+  // memo is in the list, so the mode stays off.
   if (!adhdOn && !nodeOf(id) && memos.some((c) => c.id === id)) { adhdOn = true; drawAdhd(); render(); }
   // The memo can be one that the filter hides.
   if (!nodeOf(id) && filter !== 'all' && memos.some((c) => c.id === id)) setFilter('all');
@@ -1146,8 +1206,9 @@ function drawAdhd() {
   document.documentElement.classList.toggle('adhd-off', !adhdOn);
   adhdToggle.setAttribute('aria-pressed', String(adhdOn));
   adhdToggle.querySelector('.adhd-state').textContent = adhdOn ? 'On' : 'Off';
-  adhdToggle.title = adhdOn ? 'ADHD mode is on: all widgets show. Press to show only the capture field and your three top memos.'
-    : 'ADHD mode is off: only the capture field and your three top memos show. Press to show all widgets.';
+  // The words fit each choice of the minimal view, also "All memos" (memo 1768).
+  adhdToggle.title = adhdOn ? 'ADHD mode is on: all widgets show. Press to show only the capture field and the widgets you picked in Layout.'
+    : 'ADHD mode is off: only the capture field and the widgets you picked in Layout show. Press to show all widgets.';
 }
 function setAdhd(on) {
   adhdOn = on;
@@ -1445,7 +1506,48 @@ function icon(name) {
   for (const [k, v] of [['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '1.7'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]) svg.setAttribute(k, v);
   return svg;
 }
-import('/ui/dash.js').then((m) => { dash = m; renderQuick(); renderSuggest(); }).catch(() => {});
+import('/ui/dash.js').then((m) => { dash = m; renderQuick(); renderSuggest(); loadFocus(); loadAsana(); }).catch(() => {});
+// The widget "Asana: due next" (memo 1623, ui/dash.js asanaCard): the list that the agents wrote, from the server.
+// "Today" is the day in her time zone, the zone that the server gives with the list of memos (as the due dates of
+// the memos). Asked at the start, each 5 minutes and with the Refresh button; drawn again only when what it shows
+// changed, so a link in it keeps the focus through the polls. Not on the GitHub copy. A server from before the route
+// gives an error: then the card stays hidden.
+const asanaBox = document.getElementById('asana-card');
+let asanaData = null;
+let asanaSig = '';
+function renderAsana() {
+  if (!dash?.asanaCard || !asanaData || globalThis.MEMO_LEDGER) { asanaBox.hidden = true; asanaSig = ''; return; }
+  const model = dash.asanaModel(asanaData, todayIn(zone));
+  const sig = JSON.stringify([model, zone]);
+  if (sig !== asanaSig) { asanaSig = sig; document.getElementById('asana-body').replaceChildren(dash.asanaCard(model, el, { timeZone: zone })); }
+  asanaBox.hidden = false;
+}
+async function loadAsana() {
+  if (!dash?.asanaCard || globalThis.MEMO_LEDGER) return;
+  try { asanaData = await api('/api/asana/mine'); } catch { asanaData = null; }
+  renderAsana();
+}
+setInterval(loadAsana, 5 * 60000);
+// The card "Today's focus" (SYS-183, ui/dash.js focusCard): the file that an agent wrote, from the server. It shows
+// only when the file is of today in her time zone (the zone of the server, as the Asana card). Asked at the start,
+// each 5 minutes and with the Refresh button; drawn again only when what it shows changed. Not on the GitHub copy.
+// A server from before the route gives an error: then the card stays hidden.
+const focusBox = document.getElementById('focus-card');
+let focusData = null;
+let focusSig = '';
+function renderFocus() {
+  const model = dash?.focusCard && focusData && !globalThis.MEMO_LEDGER ? dash.focusModel(focusData, todayIn(zone)) : null;
+  if (!model) { focusBox.hidden = true; focusSig = ''; return; }
+  const sig = JSON.stringify([model, dash.focusFrom(model.updated, age)]);
+  if (sig !== focusSig) { focusSig = sig; document.getElementById('focus-body').replaceChildren(dash.focusCard(model, el, { age })); }
+  focusBox.hidden = false;
+}
+async function loadFocus() {
+  if (!dash?.focusCard || globalThis.MEMO_LEDGER) return;
+  try { focusData = await api('/api/focus/today'); } catch { focusData = null; }
+  renderFocus();
+}
+setInterval(loadFocus, 5 * 60000);
 // "Use Skill": the memo opens, and its reply field gets the line "Use the skill <name> for this memo." as a draft.
 // Nothing is sent: she adds what she wants and presses Note (the memo stays open) or Reply.
 function useSkill(memo, name) {
@@ -1611,7 +1713,7 @@ function agentCard(a) {
   // The pet of the agent with its feeling (memo 1242, ui/petview.js): the drawing in the head, and under the status
   // line the word of the feeling with its reason, "Tired: account at 86 percent" (feelingLine). A phone has no
   // tooltip, so the reason is in the line, with the card closed too. The state word stays at the right of the head.
-  const pet = petView(a, el, { size: onPhone ? 1.9 : 2.3, words: false });
+  const pet = petView(a, el, { size: onPhone ? 2.7 : 3.3, words: false, graphics });
   const head = el(onPhone ? 'button' : 'div', { className: 'agent-head', ...(onPhone ? { type: 'button' } : {}) },
     pet.node, stateDot(a), el('b', { title: `Agent ${a.name}` }, displayName(a.name)), a.model ? el('span', { className: 'agent-model', title: 'The model of this agent' }, a.model) : '', el('span', { className: 'agent-state' }, agentState(a)));
   if (onPhone) {
@@ -1659,6 +1761,10 @@ function render() {
   // A reply field with the focus keeps it through the new list, with the cursor at its place; its text is in the draft.
   const active = document.activeElement;
   const keep = active?.tagName === 'TEXTAREA' && active.closest('.memo') ? { id: active.closest('.memo').dataset.id, start: active.selectionStart, end: active.selectionEnd } : null;
+  // The reply field of a memo that leaves the list gives up the focus first, so the phone does not keep the keyboard
+  // open and scroll for a field that is gone (memo 1749).
+  if (keep && !list.some((m) => String(m.id) === keep.id)) active.blur();
+  const place = holdPlace();
   // The marks follow the view: green plus gold cover about 12% of the memos on the screen (memo 1236).
   marks = recentMarks(list, fired);
   queue.replaceChildren(...list.map((m) => view(m)));
@@ -1679,7 +1785,7 @@ function render() {
   answeredList.hidden = !answeredMode;
   scheduledList.hidden = !scheduledMode;
   filterMenu.hidden = otherMode();
-  document.getElementById('queue-title').textContent = answeredMode ? 'Answered' : scheduledMode ? 'Scheduled' : adhdOn ? 'Memos' : focusTitle(list.length);
+  document.getElementById('queue-title').textContent = answeredMode ? 'Answered' : scheduledMode ? 'Scheduled' : adhdOn ? 'Memos' : minimalTitle(list.length, minimal);
   if (answeredMode) renderAnswered(); else answeredList.replaceChildren();
   if (scheduledMode) renderScheduled(); else scheduledList.replaceChildren();
   document.getElementById('thead').hidden = answeredMode ? !answered.length : scheduledMode || !list.length;
@@ -1695,6 +1801,7 @@ function render() {
   laterBox.hidden = !laterOpen;
   renderSide();
   renderSuggest();
+  place();
 }
 
 // The time of the start of the server, from the first answer of the queue. A different time later: the server started
@@ -1728,7 +1835,8 @@ async function load() {
     ticks = nextTicks;
     fired = nextFired;
     postponedCount = data.postponed || 0;
-    if (data.timeZone) zone = data.timeZone;
+    // The words of the Asana widget are relative to today in her zone (memo 1623).
+    if (data.timeZone && data.timeZone !== zone) { zone = data.timeZone; renderAsana(); renderFocus(); }
     if (laterOpen && postponedCount) showPostponed();
     // The helper chips of the agent strip link to the memos of the list, so they follow it (memo 1092).
     if (changed) { render(); if (agents.length) renderAgents(); } else renderHero();
@@ -2004,9 +2112,18 @@ setInterval(() => {
 function refresh() {
   if (openId !== null && busy(String(openId))) return Promise.resolve();
   polled = Date.now();
-  return Promise.all([load(), loadAgents(), loadCalendar(), loadMeeting()]);
+  return Promise.all([load(), loadAgents(), loadCalendar(), loadMeeting(), loadFocus(), loadAsana()]);
 }
 document.getElementById('refresh').addEventListener('click', (event) => { withFeedback(event.currentTarget, refresh).catch((error) => note(error.message)); });
+// The page that comes to the front after some minutes away starts at its top again, like a new load (memo 1749): a
+// phone keeps the page of the app as it was, also its scroll. Not while she types: the field keeps its place.
+const AWAY_MS = 5 * 60000;
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt >= AWAY_MS && !typing()) scrollTo({ top: 0, behavior: 'instant' });
+  hiddenAt = 0;
+});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 addEventListener('pageshow', (event) => { if (event.persisted) refresh(); });
 </script>

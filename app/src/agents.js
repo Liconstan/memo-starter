@@ -5,6 +5,23 @@ import { spawnSync } from 'node:child_process';
 import { MemoError } from './memos.js';
 import { modelName } from './models.js';
 import { permissionPrompt } from './block-text.js';
+// The names the pages show for the agents (memo 1408), for the errors the Agents page shows to the owner.
+import { displayName } from '../ui/agentstate.js';
+import { fixOn, logFix, timer } from './memory-fixes.js';
+import { startBlock } from './retrieval-checklist.js';
+import { codeOf } from './workstreams.js';
+
+// The memos that a status line names, in the order to try them: "memo 1941" first, then a code (SYS-178), then a
+// number in brackets, "(1941)". Each is { id } or { ws, n }. A name that is no memo (GPT-5, a year in brackets) is
+// sorted out later, by the check that the memo exists and is a memo of the agent.
+export function statusMemoRefs(text) {
+  const t = String(text ?? '');
+  const refs = [];
+  for (const m of t.matchAll(/\bmemo\s+#?(\d{1,7})\b/gi)) refs.push({ id: Number(m[1]) });
+  for (const m of t.matchAll(/(?<![\w-])([A-Za-z][A-Za-z0-9]{1,7})-(\d{1,7})(?![\w-])/g)) refs.push({ ws: m[1].toUpperCase(), n: Number(m[2]) });
+  for (const m of t.matchAll(/\((\d{1,7})\)/g)) refs.push({ id: Number(m[1]) });
+  return refs;
+}
 
 // The charters quote the stop message, so it starts with the name of the owner with a capital letter.
 const title = (owner) => owner[0].toUpperCase() + owner.slice(1);
@@ -117,7 +134,9 @@ function promptText(screen) {
 }
 
 // usage(name): the usage figures of the Claude account of a long agent (src/usage.js), or null.
-export function createAgents({ db, config, root, tmux, owner = 'owner', counts = () => ({}), usage = () => null, desktop = null, now = () => new Date(), recapTimeoutMs = 180000 }) {
+// memoryFixes: the paths of the memory fixes (fixesPaths in src/memory-fixes.js), or null for a start text with no
+// retrieval checklist. ruleChanges: for the tests, in the place of git.
+export function createAgents({ db, config, root, tmux, owner = 'owner', counts = () => ({}), usage = () => null, desktop = null, now = () => new Date(), recapTimeoutMs = 180000, memoryFixes = null, ruleChanges }) {
   const ts = () => now().toISOString();
   const timers = new Map();
   const contacts = new Map(); // remote agent -> the time of its last request, in milliseconds
@@ -140,8 +159,8 @@ export function createAgents({ db, config, root, tmux, owner = 'owner', counts =
   function known(name, kind) {
     const a = config.find((x) => x.name === name);
     if (!a) throw new MemoError(400, `No agent has the name ${name}.`);
-    if (kind && a.kind === 'remote') throw new MemoError(400, `${name} is a remote agent. Its session is on a different computer, so this server cannot start or stop it.`);
-    if (kind && a.kind !== kind) throw new MemoError(400, `${name} is a ${a.kind} agent. It has no session to start or stop.`);
+    if (kind && a.kind === 'remote') throw new MemoError(400, `${displayName(name)} is a remote agent. Its session is on a different computer, so this server cannot start or stop it.`);
+    if (kind && a.kind !== kind) throw new MemoError(400, `${displayName(name)} is a ${a.kind} agent. It has no session to start or stop.`);
     return a;
   }
 
@@ -194,7 +213,7 @@ export function createAgents({ db, config, root, tmux, owner = 'owner', counts =
         ...(a.runtime ? { runtime: a.runtime } : {}),
         ...(dispatch ? { dispatch } : {}),
         ...(a.kind === 'remote' ? { online, contact: last === undefined ? null : new Date(last).toISOString() } : {}),
-        activity: activity(a, r, isRunning || online),
+        activity: dispatch?.paused ? 'paused' : dispatch?.context_due ? 'handoff' : activity(a, r, isRunning || online),
         // The time of the last `memo wait` question of the agent that got no news, while it is recent: the agent asks
         // again 30 seconds after it, so the Inbox can say when a new memo will be picked up (memo 1407). Else null.
         waited: waitedAt(a.name),
@@ -282,12 +301,36 @@ export function createAgents({ db, config, root, tmux, owner = 'owner', counts =
     return true;
   }
 
+  // The memo of a status line: the first memo it names that is a memo of the agent now, which is an open memo to the
+  // agent (a task in its queue) or a memo that the agent sent (the owner answered it, and the work goes on). A status
+  // line that names no such memo gives null, so the next status line with no memo ends the current memo.
+  const memoRow = (id) => db.prepare('SELECT id, sender, recipient, state, ws, ws_n FROM memos WHERE id = ?').get(id);
+  const ofAgent = (m, name) => Boolean(m) && ((m.recipient === name && m.state === 'open') || m.sender === name);
+  function statusMemo(name, text) {
+    for (const ref of statusMemoRefs(text)) {
+      const id = ref.id ?? db.prepare('SELECT id FROM memos WHERE ws = ? AND ws_n = ?').get(ref.ws, ref.n)?.id;
+      const m = id === undefined ? undefined : memoRow(id);
+      if (ofAgent(m, name)) return m;
+    }
+    return null;
+  }
+  // The current memo of an agent, from its last status line: { id, code }, or null. null also for a name that is
+  // not an agent, and when the memo stopped being a memo of the agent (it closed its task), so a status line that
+  // stays after the close links no later memo. /api/send fills the origin of a memo to the owner from it.
+  function currentMemo(name) {
+    if (typeof name !== 'string' || !config.some((a) => a.name === name)) return null;
+    const id = row(name).memo_id;
+    const m = id == null ? undefined : memoRow(id);
+    return ofAgent(m, name) ? { id: m.id, code: codeOf(m) } : null;
+  }
+
   function setStatus(name, text) {
     known(name);
     contact(name);
     if (typeof text !== 'string' || !text.trim()) throw new MemoError(400, 'text is necessary.');
-    set(name, { text: text.replace(/\s+/g, ' ').trim().slice(0, MAX_STATUS), updated: ts() });
-    return { name, saved: true };
+    const m = statusMemo(name, text);
+    set(name, { text: text.replace(/\s+/g, ' ').trim().slice(0, MAX_STATUS), updated: ts(), memo_id: m ? m.id : null });
+    return { name, saved: true, memo: m ? { id: m.id, code: codeOf(m) } : null };
   }
 
   // The helpers of an agent: the subagents that it started. One line each, as the status line.
@@ -351,6 +394,14 @@ export function createAgents({ db, config, root, tmux, owner = 'owner', counts =
 
   function prompt(name) {
     let text = charter(name);
+    // The retrieval checklist and the rule changes of the last 7 days (memo 1724), after the charter and before the
+    // recap. Only with "checklist": true in local/memory-fixes.json; else the start text is as it was.
+    if (fixOn(memoryFixes, 'checklist')) {
+      const done = timer();
+      const block = startBlock(memoryFixes.vault, 7, ruleChanges);
+      text += block;
+      logFix(memoryFixes, 'prompt_inject', done(), { bytes: Buffer.byteLength(block), agent: name }, now());
+    }
     const r = row(name);
     if (r.recap) {
       text += `\n\n## Recap from your last session, recorded ${r.recap_at}\n\n`
@@ -396,12 +447,33 @@ export function createAgents({ db, config, root, tmux, owner = 'owner', counts =
   function answer(name, key) {
     known(name, 'long');
     const b = confirmed(name);
-    if (!b || b.reason !== 'permission') throw new MemoError(409, `${name} is not waiting on a permission dialog.`);
+    if (!b || b.reason !== 'permission') throw new MemoError(409, `${displayName(name)} is not waiting on a permission dialog.`);
     if (!['1', '2', '3', 'Escape'].includes(key)) throw new MemoError(400, 'key must be 1, 2, 3 or Escape.');
     tmux.key(session(name), key);
     blocks.delete(name);
     return { name, sent: key };
   }
 
-  return { list, start, stop, recap, setStatus, startHelper, endHelper, helpers, prompt, defaultAgent, resume, contact, nudge, arrived, watch, answer };
+  // The pause switch of a desktop worker (src/desktop-dispatch.js): while paused no wakeup is queued and no stall
+  // alarm fires; the resume sends the pending events as one message.
+  function pauseWorker(name) {
+    known(name);
+    if (!desktop) throw new MemoError(400, `${displayName(name)} is not a desktop worker with a chat to wake.`);
+    return desktop.pause(name);
+  }
+  function resumeWorker(name, { clear = false } = {}) {
+    known(name);
+    if (!desktop) throw new MemoError(400, `${displayName(name)} is not a desktop worker with a chat to wake.`);
+    return desktop.resume(name, { clear });
+  }
+
+  function workerAction(action, name, ...args) {
+    known(name);
+    if (!desktop || !['inbox', 'read', 'checkpoint', 'handoff', 'received'].includes(action)) throw new MemoError(400, 'Desktop worker unavailable.');
+    const result = desktop[action](name, ...args);
+    if (action === 'inbox' && !result.paused) contact(name, { wait: !(result.counts.tasks || result.counts.results || result.counts.notes) });
+    if (action === 'checkpoint') contact(name);
+    return result;
+  }
+  return { isDesktop: name => config.some(a => a.name === name && a.runtime === 'codex-desktop'), workerAction, list, start, stop, recap, setStatus, currentMemo, startHelper, endHelper, helpers, prompt, defaultAgent, resume, contact, nudge, arrived, watch, answer, pauseWorker, resumeWorker };
 }

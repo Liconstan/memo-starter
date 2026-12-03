@@ -105,16 +105,20 @@ export function saveAdhd(storage, on) {
 
 // The minimal view (memo 1531): what shows with ADHD mode off. The capture field and the ADHD mode button always
 // show. She picks the rest in the settings (Quick Access, Layout): a box for each widget of the Inbox. "Top 3 memos"
-// is on until she turns it off; every other widget is off until she turns it on. With ADHD mode on, everything shows,
+// is on until she turns it off; every other widget is off until she turns it on ("All memos", memo 1768, shows the
+// whole list in place of the top three). With ADHD mode on, everything shows,
 // whatever is picked here. The server keeps the choice and the mode for all her devices (memo 1537, loadPrefs
 // below); the browser keeps a copy. The value is the keys of the widgets that show, with commas: "top3,today".
 export const MINIMAL_KEY = 'memo-minimal-view';
 // key: the word in the stored value and in the class of the page (html.mv-<key>). label: the words of the box.
 export const MINIMAL_WIDGETS = [
   { key: 'top3', label: 'Top 3 memos', on: true },
+  { key: 'allmemos', label: 'All memos' }, // memo 1768
   { key: 'hero', label: 'Clock, date and next meeting' },
   { key: 'meeting', label: 'Meeting brief and follow-up' },
   { key: 'agents', label: 'Agents' },
+  { key: 'focus', label: "Today's focus" }, // SYS-183
+  { key: 'asana', label: 'Asana due next' }, // memo 1623
   { key: 'suggest', label: 'Skill Suggestion' },
   { key: 'today', label: 'Today (calendar)' },
   { key: 'quick', label: 'Quick Access (these settings)' },
@@ -144,8 +148,13 @@ export const setMinimal = (keys, key, on) => parseMinimal([...(keys || []).filte
 export const minimalClasses = (keys) => parseMinimal((keys || []).join(',')).map((k) => `mv-${k}`);
 // What the page shows: with ADHD mode on, every widget; with it off, the picked ones.
 export const widgetShows = (adhdOn, keys, key) => Boolean(adhdOn) || (keys || []).includes(key);
-// The memos of the list with ADHD mode off: the top three when "Top 3 memos" is picked, else none.
-export const minimalMemos = (memos, keys) => (widgetShows(false, keys, 'top3') ? focusMemos(memos) : []);
+// The memos of the list with ADHD mode off: all her open memos, in the order of the Inbox, when "All memos" is picked
+// (memo 1768; the list of ADHD mode on with the filter "all"); else the top three when "Top 3 memos" is picked; else
+// none. With both picked, "All memos" wins: the top three are the first three of that list.
+export const minimalMemos = (memos, keys) => (widgetShows(false, keys, 'allmemos') ? shownMemos(memos || [], 'all')
+  : widgetShows(false, keys, 'top3') ? focusMemos(memos) : []);
+// The title of the list then (memo 1768): "Memos" with all of them, else that of the top three.
+export const minimalTitle = (count, keys) => (widgetShows(false, keys, 'allmemos') ? 'Memos' : focusTitle(count));
 
 // The two choices on the server (memo 1537): ADHD mode and the minimal view are the same on each of her devices. The
 // server keeps them (GET and POST /api/prefs, data/prefs.json; only the owner). The browser keeps a copy, so the page

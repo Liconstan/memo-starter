@@ -1,4 +1,4 @@
-import { LIMIT_AT, RESET_SOON_MS, atLimit, memoTitle } from '../ui/agentstate.js';
+import { LIMIT_AT, RESET_SOON_MS, atLimit, memoTitle, displayName } from '../ui/agentstate.js';
 
 // The handover job (memo 982). When the Claude account of a long agent reaches its limit (the session or the week at
 // 95 percent or more), the memos that the owner sent to that agent and that it never got go to the other long agent,
@@ -85,7 +85,10 @@ export function createHandover({ db, store, owner, agents, arrived = () => {}, n
   }
 
   // One short memo to the owner for the batch. Plain short sentences with no parentheses: she uses a screen reader.
-  function tell(from, to, limit, memos) {
+  // The words say the names the pages show for the agents (ui/agentstate.js displayName); the memo itself is from the id.
+  function tell(fromId, toId, limit, memos) {
+    const from = displayName(fromId);
+    const to = displayName(toId);
     const when = clock(limit.resets_at);
     const n = memos.length;
     const lines = [
@@ -98,7 +101,7 @@ export function createHandover({ db, store, owner, agents, arrived = () => {}, n
     ];
     const ws = store.workstreams && Object.hasOwn(store.workstreams, 'SYS') ? 'SYS' : undefined;
     try {
-      store.send({ from: to, to: owner, impact: 1, effort: 'micro', ws, title: `Handover from ${from} to ${to}`.slice(0, 60), text: lines.join('\n') });
+      store.send({ from: toId, to: owner, impact: 1, effort: 'micro', ws, title: `Handover from ${from} to ${to}`.slice(0, 60), text: lines.join('\n') });
     } catch (err) { log(`handover memo: ${err.message}`); }
   }
 

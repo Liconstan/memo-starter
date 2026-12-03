@@ -28,6 +28,8 @@ export function makeApp({ tailscale, config = CONFIG, ticksOn = true, schedulePa
   // videos: a store in a new folder with the clock of the app. frames: none by default (the Swift tool is slow to build);
   // test/videos.test.js gives a fake one.
   frames,
+  // desktop: ({ db, store }) => the desktop dispatch (src/desktop-dispatch.js), for the pause switch. None by default.
+  desktop,
   // petsDir: by default a folder that is not there, so the tests never read the real pictures of the pets.
   petsDir = join(tmpdir(), 'memo-no-pets', 'agent-pets') } = {}) {
   const db = openDb();
@@ -35,7 +37,7 @@ export function makeApp({ tailscale, config = CONFIG, ticksOn = true, schedulePa
   const sessions = new Set();
   const sends = []; // [session, text] for each text that went to a session
   const tmux = { has: (s) => sessions.has(s), start: (s) => sessions.add(s), kill: (s) => sessions.delete(s), send: (s, text) => sends.push([s, text]) };
-  const agents = createAgents({ db, config, root: ROOT, owner: 'cam', tmux, counts: store.counts, ...(now ? { now } : {}) });
+  const agents = createAgents({ db, config, root: ROOT, owner: 'cam', tmux, counts: store.counts, ...(desktop ? { desktop: desktop({ db, store }) } : {}), ...(now ? { now } : {}) });
   const images = createImages(mkdtempSync(join(tmpdir(), 'memo-images-')));
   const files = createFiles(mkdtempSync(join(tmpdir(), 'memo-files-')));
   const videos = createVideos({ dir: mkdtempSync(join(tmpdir(), 'memo-videos-')), ...(now ? { now } : {}), log: () => {} });

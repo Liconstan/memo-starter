@@ -83,9 +83,11 @@ test('secrets are redacted before a permission prompt reaches a memo', () => {
 
 test('a permission memo explains the action after its first line', () => {
   const text = blockText('main', 'permission', 'Bash\ngh repo create x --token=abc\n❯ 1. Yes');
-  assert.match(text, /^\*\*main waits for you to answer a permission question\.\*\*\n\nWhat it asks to do:\nBash\ngh repo create x --token=redacted\n\n/);
+  assert.match(text, /^\*\*Peeve waits for you to answer a permission question\.\*\*\n\nWhat it asks to do:\nBash\ngh repo create x --token=redacted\n\n/);
   assert.match(text, /Open the Agents page in Memo/);
-  assert.match(text, /This memo closes by itself when main works again\./);
+  assert.match(text, /This memo closes by itself when Peeve works again\./);
+  // The command keeps the id: it is the name of the tmux session.
+  assert.match(text, /tmux attach -t memo-main /);
   assert.doesNotMatch(text, /\babc\b|1\. Yes/);
   assert.doesNotMatch(blockText('main', 'permission'), /What it asks to do:/);
   assert.doesNotMatch(blockText('main', 'sign-in', 'secret=abc'), /What it asks to do:|secret=abc/);

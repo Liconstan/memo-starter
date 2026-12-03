@@ -23,14 +23,33 @@ export function stateWord(agent) {
   return 'Working';
 }
 
+// The state of an agent in the words of its card on the Agents page. An idle agent (it waits in `memo wait`) whose own
+// helpers still run (the list of `memo helper`) says so: "Idle, 1 helper working", "Idle, 2 helpers working". Every
+// other state is the word of stateWord, which stays one word: the pet, the colors and the pick of the capture form
+// compare it.
+export const runningHelpers = (agent) => (Array.isArray(agent?.helpers) ? agent.helpers.filter((h) => h.running).length : 0);
+export function stateWords(agent) {
+  const word = stateWord(agent);
+  const n = runningHelpers(agent);
+  return word === 'Idle' && n ? `Idle, ${n} ${n === 1 ? 'helper' : 'helpers'} working` : word;
+}
+
+// A status line that the live state proved old: the agent typed "Idle..." before it went to wait, a memo arrived, and
+// it works again but has not typed a new line yet. The card must not repeat the old words: the status line reads
+// "Working: reading new memos", and the feeling of the pet has READING as its reason (ui/pets.js).
+export const READING = 'reading new memos';
+export const staleIdle = (agent) => Boolean(agent) && stateWord(agent) === 'Working' && /^idle\b/i.test(String(agent.status || '').trim());
+
 // The title of a memo in a list: its brief title, or the first line of its text, or its number.
 export const memoTitle = (m) => m.title || summary(m.line || m.text || '') || `Memo ${m.id}`;
 
 // The status line of an agent and how long ago it set it, as the Agents page and the Inbox show it (memo 1190):
 // { text: 'SYS-62, review of my last 50 drafts', when: '6 min ago' }, or null for a short agent or one with
 // no status line. age: the words for a time (ui/common.js). The pages put the two in one line, "<text>, <when>".
+// An old "Idle..." line of an agent that works again (staleIdle) gives "Working: reading new memos, now".
 export function statusLine(agent, age) {
   if (!agent || agent.kind === 'short') return null;
+  if (staleIdle(agent)) return { text: `Working: ${READING}`, when: 'now' };
   const text = String(agent.status || '').trim();
   if (!text) return null;
   return { text, when: age(agent.updated) };

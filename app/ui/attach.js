@@ -33,12 +33,14 @@ export function imageNames(text) {
 }
 
 // The rules for other files (src/files.js stores them). The server checks the content too.
-export const FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const FILE_MAX_BYTES = 100 * 1024 * 1024;
+// The limit in words, for every message and label: always made from the number, so the two cannot differ.
+export const FILE_MAX_LABEL = `${FILE_MAX_BYTES / (1024 * 1024)} MB`;
 // HTML and HEIC/HEIF are files too: the server gives them only as downloads, never as a page or an image.
-export const FILE_TYPES = ['pdf', 'docx', 'xlsx', 'pptx', 'csv', 'txt', 'md', 'json', 'html', 'htm', 'heic', 'heif'];
+export const FILE_TYPES = ['pdf', 'docx', 'xlsx', 'pptx', 'csv', 'txt', 'md', 'json', 'jsonl', 'ndjson', 'html', 'htm', 'heic', 'heif'];
 export const HEIF_TYPES = ['heic', 'heif'];
-export const FILE_NAME = /^[0-9a-f]{16}\.(pdf|docx|xlsx|pptx|csv|txt|md|json|html|htm|heic|heif)$/;
-const FILE_LINK = /\[([^\]\n]+)\]\(file:([0-9a-f]{16}\.(?:pdf|docx|xlsx|pptx|csv|txt|md|json|html|htm|heic|heif))\)/g;
+export const FILE_NAME = /^[0-9a-f]{16}\.(pdf|docx|xlsx|pptx|csv|txt|md|json|jsonl|ndjson|html|htm|heic|heif)$/;
+const FILE_LINK = /\[([^\]\n]+)\]\(file:([0-9a-f]{16}\.(?:pdf|docx|xlsx|pptx|csv|txt|md|json|jsonl|ndjson|html|htm|heic|heif))\)/g;
 // The rules for a video (src/videos.js keeps it for a short time). A video is not stored for good: Memo deletes it
 // 48 hours after the upload, or when the memo it is in closes, whichever comes first. The still frames stay as images.
 export const VIDEO_MAX_BYTES = 500 * 1024 * 1024;

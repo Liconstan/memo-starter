@@ -16,7 +16,7 @@
 const TOKEN = /`(?<code>[^`\n]+)`|\*\*(?<bold>[^*\n]+)\*\*|\*(?<italic>[^\s*][^*\n]*)\*|!\[(?<alt>[^\]\n]*)\]\((?<src>[^)\s]+)\)|\[(?<label>[^\]\n]+)\]\((?<href>[^)\s]+)\)|(?<bare>https?:\/\/[^\s<>"'`]+)/g;
 const isWeb = (href) => /^https?:\/\//i.test(href);
 const STORED = /^image:([0-9a-f]{16}\.(?:png|jpg|gif|webp))$/;
-const STORED_FILE = /^file:([0-9a-f]{16}\.(pdf|docx|xlsx|pptx|csv|txt|md|json|html|htm|heic|heif))$/;
+const STORED_FILE = /^file:([0-9a-f]{16}\.(pdf|docx|xlsx|pptx|csv|txt|md|json|jsonl|ndjson|html|htm|heic|heif))$/;
 // A video that Memo keeps for a short time: [clip.mov](video:<name>). The page asks the server for its state.
 const STORED_VIDEO = /^video:([0-9a-f]{16}\.(?:mov|mp4|m4v|webm))$/;
 // A rule document of the System page (memo 1513): /system#file=charter:team&edit=1, /system#file=lessons,

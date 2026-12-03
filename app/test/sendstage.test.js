@@ -95,7 +95,7 @@ test('the server reports each stage: the nudge in the answer of a send, the last
   assert.match(a.memos_to[0].delivered, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(a.waited, null, 'a question that brought news is no wait');
   assert.deepEqual(stageOf(trackOf(first, clock), [a], { now: clock }).key, 'picked');
-  await call(app, '/api/close', { id: 1, by: 'main' });
+  await call(app, '/api/close', { id: 1, by: 'main', routine: true });
   // The agent waits again: a question with no news, and its time for the Inbox.
   advance(10);
   await call(app, '/api/news?for=main');
@@ -110,7 +110,7 @@ test('the server reports each stage: the nudge in the answer of a send, the last
   await call(app, '/api/news?for=main');
   assert.equal(stageOf(trackOf(second, clock), [await main()], { now: clock }).words, 'Peeve has memo 2 and is working');
   // A question from more than a minute ago is no sign of a wait.
-  await call(app, '/api/close', { id: 2, by: 'main' });
+  await call(app, '/api/close', { id: 2, by: 'main', routine: true });
   await call(app, '/api/news?for=main');
   advance(61);
   assert.equal((await main()).waited, null);

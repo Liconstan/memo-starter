@@ -161,7 +161,7 @@ test('a video goes when its memo closes, or is replied to, unless another open m
   const a = (await call(app, '/api/send', { from: 'cam', to: 'main', text })).data.memo;
   const b = (await call(app, '/api/send', { from: 'cam', to: 'main', text: `Same clip: [walk.mov](video:${up.name})` })).data.memo;
   // The first memo closes: the second one still has the video, so it stays.
-  assert.equal((await call(app, '/api/close', { id: a.id, text: 'Seen.' })).status, 200);
+  assert.equal((await call(app, '/api/close', { id: a.id, text: 'Seen.', routine: true })).status, 200);
   assert.equal((await get(app, up.name)).status, 200, 'another open memo links to it');
   // The second memo gets a reply: now nothing open has it.
   assert.equal((await call(app, '/api/reply', { id: b.id, text: 'Thanks.' })).status, 200);
@@ -179,7 +179,7 @@ test('a video goes when its memo closes, or is replied to, unless another open m
   assert.equal((await get(app, third.name)).status, 200, 'the other memo is open');
   // A compact keeps the video when the new text keeps the link, and deletes it when the new text drops it.
   const e = (await call(app, '/api/send', { from: 'main', to: 'cam', impact: 2, effort: 'micro', text: `Long text [screen.webm](video:${third.name})` })).data.memo;
-  await call(app, '/api/close', { id: d.id, text: 'ok' });
+  await call(app, '/api/close', { id: d.id, text: 'ok', routine: true });
   assert.equal((await get(app, third.name)).status, 200, 'memo e still has it');
   const kept = await call(app, '/api/compact', { id: e.id, from: 'main', text: `Short [screen.webm](video:${third.name})` });
   assert.equal(kept.status, 200);
@@ -233,7 +233,7 @@ test('a video attached in a close is new: the close that carries it does not del
   const answer = await (await post(app, MP4, 'answer.mp4')).json();
   const a = (await call(app, '/api/send', { from: 'cam', to: 'main', text: `Look: [walk.mov](video:${first.name})` })).data.memo;
   // The close carries a new video: the video of the memo goes, the video of the close stays.
-  assert.equal((await call(app, '/api/close', { id: a.id, text: `Done, see: [answer.mp4](video:${answer.name})` })).status, 200);
+  assert.equal((await call(app, '/api/close', { id: a.id, text: `Done, see: [answer.mp4](video:${answer.name})`, routine: true })).status, 200);
   assert.equal((await get(app, first.name)).status, 410, 'the video of the memo went with the close');
   assert.equal((await get(app, answer.name)).status, 200, 'the video in the close is new');
   assert.equal((await (await meta(app, answer.name)).json()).deleted, null);
@@ -247,7 +247,7 @@ test('a video attached in a close is new: the close that carries it does not del
   // A close with no text still deletes the video of its memo.
   const again = await (await post(app, WEBM, 'screen.webm')).json();
   const b = (await call(app, '/api/send', { from: 'cam', to: 'main', text: `[screen.webm](video:${again.name})` })).data.memo;
-  assert.equal((await call(app, '/api/close', { id: b.id })).status, 200);
+  assert.equal((await call(app, '/api/close', { id: b.id, routine: true })).status, 200);
   assert.equal((await get(app, again.name)).status, 410);
 });
 

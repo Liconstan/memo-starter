@@ -12,16 +12,26 @@ import { makeApp, call, LIAISON_TOKEN } from './helpers.js';
 
 const thread = '01a1bd0a-8401-7282-86c1-f400c82ad641';
 const config = [{ name: 'gpt', kind: 'remote', runtime: 'codex-desktop', desktopThread: thread, model: 'gpt-6.1-terra', desktopVerified: true }];
-function setup(queue) {
+// clock.t: the time of the dispatch, in milliseconds. contact(): the worker asks for news one second later
+// (news_at of the status table, as agents.contact sets it), which shows that it read its desktop queue.
+function setup(queue, { names = ['cam', 'gpt'] } = {}) {
   const db = openDb();
-  const store = createStore(db, { owner: 'cam', names: ['cam', 'gpt'], forwardTo: ['gpt'] });
-  const args = { db, config, root: '/tmp/memo root', owner: 'cam', queue };
-  return { db, store, args, dispatch: createDesktopDispatch(args) };
+  const store = createStore(db, { owner: 'cam', names, forwardTo: names.slice(1), workstreams: { SYS: 'System' } });
+  const clock = { t: Date.parse('2026-11-30T15:00:00Z') };
+  const args = { db, config, root: '/tmp/memo root', owner: 'cam', queue, store, now: () => new Date(clock.t), log: () => {} };
+  const contact = () => {
+    clock.t += 1000;
+    db.prepare('UPDATE desktop_workers SET pickup_at = ? WHERE agent = ?').run(new Date(clock.t).toISOString(), 'gpt');
+    clock.t += 1000;
+  };
+  return { db, store, args, clock, contact, dispatch: createDesktopDispatch(args) };
 }
+const MIN = 60000;
+const states = (db) => Object.fromEntries(db.prepare('SELECT event, state FROM desktop_wakeups').all().map(r => [r.event.split(':').slice(0, 2).join(':'), r.state]));
 
 test('desktop dispatch does no model work for an empty or unchanged queue, including restart', async () => {
   const calls = [];
-  const { store, args, dispatch } = setup(async (...a) => { calls.push(a); return 'queue-1'; });
+  const { store, args, dispatch, contact } = setup(async (...a) => { calls.push(a); return 'queue-1'; });
   dispatch.scan(); await dispatch.settled();
   assert.equal(calls.length, 0);
   store.send({ from: 'cam', to: 'gpt', text: 'Observe a page' });
@@ -36,13 +46,15 @@ test('desktop dispatch does no model work for an empty or unchanged queue, inclu
   assert.equal(restarted.status('gpt').state, 'queued');
   store.edit(1, 'Changed instructions');
   restarted.scan(); await restarted.settled();
-  assert.equal(calls.length, 2, 'an edited task gets a new wakeup');
+  assert.equal(calls.length, 1, 'no second message while the first wakeup is not picked up');
+  contact(); restarted.scan(); await restarted.settled();
+  assert.equal(calls.length, 2, 'an edited task gets a new wakeup after contact');
 });
 
 test('arrivals during a pending send are picked up without interrupting or losing the new work', async () => {
   let release;
   const calls = [];
-  const { store, dispatch } = setup(async (...a) => {
+  const { db, store, dispatch, contact } = setup(async (...a) => {
     calls.push(a);
     if (calls.length === 1) await new Promise(r => { release = r; });
     return `queue-${calls.length}`;
@@ -50,8 +62,202 @@ test('arrivals during a pending send are picked up without interrupting or losin
   store.send({ from: 'cam', to: 'gpt', text: 'First' }); dispatch.arrived('gpt');
   store.send({ from: 'cam', to: 'gpt', text: 'Second' }); dispatch.arrived('gpt');
   release(); await dispatch.settled();
+  assert.equal(calls.length, 1, 'the second arrival waits for the first wakeup to be picked up');
+  assert.deepEqual(states(db), { 'memo:1': 'queued', 'memo:2': 'pending' });
+  contact(); dispatch.scan(); await dispatch.settled();
   assert.equal(calls.length, 2);
   assert.match(calls[1][1], /memo:2/);
+});
+
+test('one outstanding wakeup: later events wait and go as one message after contact', async () => {
+  const calls = [];
+  const { db, store, dispatch, contact, clock } = setup(async (...a) => { calls.push(a); return `queue-${calls.length}`; });
+  store.send({ from: 'cam', to: 'gpt', text: 'First' }); dispatch.scan(); await dispatch.settled();
+  for (const text of ['Second', 'Third', 'Fourth']) {
+    clock.t += MIN; store.send({ from: 'cam', to: 'gpt', text }); dispatch.arrived('gpt'); await dispatch.settled();
+  }
+  assert.equal(calls.length, 1, 'a chat that is not live gets one message, not a burst');
+  assert.equal(dispatch.status('gpt').unpicked, '2026-11-30T15:00:00.000Z');
+  contact(); dispatch.scan(); await dispatch.settled();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][1], /\(memo:2:\w+, memo:3:\w+, memo:4:\w+\)/);
+  assert.deepEqual(states(db), { 'memo:1': 'consumed', 'memo:2': 'queued', 'memo:3': 'queued', 'memo:4': 'queued' });
+  dispatch.scan(); await dispatch.settled();
+  assert.equal(calls.length, 2);
+});
+
+test('stall alarm: one memo to main after 15 minutes, one to the owner after 60, none again after a restart', async () => {
+  const calls = [];
+  const nudged = [];
+  const { db, store, args, contact, clock } = setup(async (...a) => { calls.push(a); return 'queue'; }, { names: ['cam', 'gpt', 'main'] });
+  const all = [...config, { name: 'main', kind: 'long' }];
+  let dispatch = createDesktopDispatch({ ...args, config: all, arrived: (name) => nudged.push(name) });
+  const pass = async (minutes) => { clock.t += minutes * MIN; dispatch.scan(); await dispatch.settled(); };
+  const memos = (to) => store.list(to).filter(m => /not picked up work/.test(m.title || ''));
+  store.send({ from: 'cam', to: 'gpt', text: 'First' }); await pass(0);
+  store.send({ from: 'cam', to: 'gpt', text: 'Second' });
+  await pass(14);
+  assert.equal(memos('main').length, 0);
+  await pass(1); await pass(1);
+  assert.equal(memos('main').length, 1, 'one memo to main, not one per scan');
+  const m = memos('main')[0];
+  assert.equal(m.sender, 'cam'); assert.equal(m.ws, 'SYS');
+  assert.match(m.text, /Landon \(gpt\) has not picked up work since Mon, Nov 30, 10:00 AM/);
+  assert.match(m.text, /Pending: memo 1, memo 2\./);
+  assert.deepEqual(nudged, ['main']);
+  assert.equal(memos('cam').length, 0);
+  // A restart keeps the level.
+  dispatch = createDesktopDispatch({ ...args, config: all });
+  await pass(20);
+  assert.equal(memos('main').length, 1);
+  await pass(24); await pass(5);
+  assert.equal(memos('main').length, 1);
+  assert.equal(memos('cam').length, 1);
+  const o = memos('cam')[0];
+  assert.equal(o.impact, 4); assert.equal(o.effort, 'micro');
+  assert.match(o.text, /Open the chat of Landon in the Codex app and type: Resume\. Process the gpt queue now\./);
+  dispatch = createDesktopDispatch({ ...args, config: all });
+  await pass(600);
+  assert.equal(memos('main').length, 1); assert.equal(memos('cam').length, 1);
+  assert.equal(calls.length, 1, 'the alarm queues nothing');
+  // Contact ends the stall: the memo to the owner closes, the pending event goes, and a new stall alarms again.
+  contact(); await pass(0);
+  assert.equal(memos('cam').length, 0);
+  assert.equal(store.get(o.id).state, 'closed');
+  assert.equal(calls.length, 2);
+  assert.equal(db.prepare("SELECT alarm FROM desktop_workers WHERE agent = 'gpt'").get().alarm, 0);
+  await pass(16);
+  assert.equal(memos('main').length, 2);
+});
+
+test('no stall alarm when the work that waits is no longer actionable', async () => {
+  const { store, dispatch, clock } = setup(async () => 'queue', { names: ['cam', 'gpt', 'main'] });
+  const task = store.send({ from: 'cam', to: 'gpt', text: 'First' }).memo;
+  dispatch.scan(); await dispatch.settled();
+  store.close(task.id, 'Taken back', 'cam');
+  clock.t += 120 * MIN; dispatch.scan(); await dispatch.settled();
+  assert.equal(store.list('main').length, 0); assert.equal(store.list('cam').length, 0);
+});
+
+test('pause holds wakeups and alarms across a restart; resume sends the pending events as one message', async () => {
+  const calls = [];
+  const { store, args, dispatch, clock } = setup(async (...a) => { calls.push(a); return 'queue'; }, { names: ['cam', 'gpt', 'main'] });
+  assert.equal(dispatch.status('gpt').paused, false);
+  assert.deepEqual(dispatch.pause('gpt'), { name: 'gpt', paused: true });
+  assert.throws(() => dispatch.pause('main'), /not a desktop worker/);
+  store.send({ from: 'cam', to: 'gpt', text: 'First' }); dispatch.arrived('gpt'); await dispatch.settled();
+  store.send({ from: 'cam', to: 'gpt', text: 'Second' });
+  const restarted = createDesktopDispatch(args);
+  clock.t += 120 * MIN; restarted.scan(); await restarted.settled();
+  assert.equal(calls.length, 0);
+  assert.equal(restarted.status('gpt').paused, true);
+  assert.equal(store.list('main').length, 0);
+  restarted.resume('gpt'); await restarted.settled();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][1], /\(memo:1:\w+, memo:2:\w+\)/);
+  assert.equal(restarted.status('gpt').paused, false);
+});
+
+test('a pause during a stall is not counted as stall time, and resume --clear gives up on the outstanding wakeup', async () => {
+  const calls = [];
+  const { db, store, dispatch, clock } = setup(async (...a) => { calls.push(a); return 'queue'; }, { names: ['cam', 'gpt', 'main'] });
+  store.send({ from: 'cam', to: 'gpt', text: 'First' }); dispatch.scan(); await dispatch.settled();
+  store.send({ from: 'cam', to: 'gpt', text: 'Second' });
+  dispatch.pause('gpt');
+  clock.t += 120 * MIN; dispatch.scan(); await dispatch.settled();
+  dispatch.resume('gpt'); await dispatch.settled();
+  assert.equal(calls.length, 1, 'resume still waits for contact on the outstanding wakeup');
+  assert.equal(store.list('main').length, 0, 'no alarm at once for the time of the pause');
+  clock.t += 16 * MIN; dispatch.scan(); await dispatch.settled();
+  assert.equal(store.list('main').length, 1);
+  assert.deepEqual(dispatch.resume('gpt', { clear: true }), { name: 'gpt', paused: false, cleared: true });
+  await dispatch.settled();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][1], /\(memo:1:\w+, memo:2:\w+\)/, 'the event of the lost wakeup goes again, with the pending one');
+  assert.deepEqual(states(db), { 'memo:1': 'queued', 'memo:2': 'queued' });
+});
+
+test('resume --clear with no other pending event sends the lost events again, and the alarm stays until real contact', async () => {
+  const calls = [];
+  const { db, store, dispatch, clock, contact } = setup(async (...a) => { calls.push(a); return `queue-${calls.length}`; }, { names: ['cam', 'gpt', 'main'] });
+  const pass = async (minutes) => { clock.t += minutes * MIN; dispatch.scan(); await dispatch.settled(); };
+  const memos = (to) => store.list(to).filter(m => /not picked up work/.test(m.title || ''));
+  const level = () => db.prepare("SELECT alarm FROM desktop_workers WHERE agent = 'gpt'").get().alarm;
+  // The chat is closed: the wakeup is queued and not read, and after 60 minutes the owner has the alarm memo.
+  store.send({ from: 'cam', to: 'gpt', text: 'First' });
+  const gone = store.send({ from: 'cam', to: 'gpt', text: 'Taken back later' }).memo;
+  await pass(0);
+  store.close(gone.id, 'Taken back', 'cam');
+  await pass(61);
+  assert.equal(calls.length, 1);
+  assert.equal(memos('cam').length, 1);
+  const o = memos('cam')[0];
+  // The clear is no contact: the event that is still wanted goes in a new message now, and the alarm memo stays open.
+  clock.t += MIN;
+  dispatch.resume('gpt', { clear: true }); await dispatch.settled();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][1], /\(memo:1:\w+\)/);
+  assert.deepEqual(states(db), { 'memo:1': 'queued', 'memo:2': 'cleared' }, 'an event that is no longer wanted is not sent again');
+  assert.equal(dispatch.status('gpt').unpicked, new Date(clock.t).toISOString(), 'the new wakeup is outstanding');
+  assert.equal(store.get(o.id).state, 'open');
+  assert.equal(level(), 2);
+  // A second clear sends once more and still closes nothing.
+  clock.t += MIN;
+  dispatch.resume('gpt', { clear: true }); await dispatch.settled();
+  assert.equal(calls.length, 3);
+  assert.equal(store.get(o.id).state, 'open');
+  await pass(120);
+  assert.equal(calls.length, 3);
+  assert.equal(memos('cam').length, 1, 'no second alarm memo for the same stall');
+  // Contact after the queue time ends the stall.
+  contact(); await pass(0);
+  assert.equal(states(db)['memo:1'], 'consumed');
+  assert.equal(store.get(o.id).state, 'closed');
+  assert.equal(level(), 0);
+});
+
+test('resume --clear with nothing left to send keeps the alarm until the worker makes contact', async () => {
+  const calls = [];
+  const { db, store, dispatch, clock, contact } = setup(async (...a) => { calls.push(a); return 'queue'; }, { names: ['cam', 'gpt', 'main'] });
+  const pass = async (minutes) => { clock.t += minutes * MIN; dispatch.scan(); await dispatch.settled(); };
+  const task = store.send({ from: 'cam', to: 'gpt', text: 'First' }).memo;
+  await pass(0); await pass(61);
+  const o = store.list('cam').find(m => /not picked up work/.test(m.title || ''));
+  assert.ok(o);
+  store.close(task.id, 'Taken back', 'cam');
+  dispatch.resume('gpt', { clear: true }); await dispatch.settled();
+  await pass(5);
+  assert.equal(calls.length, 1);
+  assert.equal(states(db)['memo:1'], 'cleared');
+  assert.equal(store.get(o.id).state, 'open', 'no contact yet');
+  contact(); await pass(0);
+  assert.equal(store.get(o.id).state, 'closed');
+});
+
+test('pause and resume through the API and the Agents list: the owner or main only', async () => {
+  const calls = [];
+  const { app, store } = makeApp({ config: [{ name: 'main', kind: 'long', dir: '/tmp', model: 'm' }, ...config],
+    desktop: ({ db, store }) => createDesktopDispatch({ db, config, root: '/tmp/memo root', owner: 'cam', store, queue: async (...a) => { calls.push(a); return 'queue'; } }) });
+  let r = await call(app, '/api/agent/pause', { name: 'gpt', by: 'gpt' });
+  assert.equal(r.status, 403);
+  r = await call(app, '/api/agent/pause', { name: 'gpt' });
+  assert.equal(r.status, 403);
+  r = await call(app, '/api/agent/pause', { name: 'gpt', by: 'cam' }, LIAISON_TOKEN);
+  assert.equal(r.status, 403);
+  r = await call(app, '/api/agent/pause', { name: 'main', by: 'cam' });
+  assert.equal(r.status, 400);
+  r = await call(app, '/api/agent/pause', { name: 'gpt', by: 'main' });
+  assert.equal(r.status, 200); assert.equal(r.data.paused, true);
+  store.send({ from: 'cam', to: 'gpt', text: 'Observe a page' });
+  r = await call(app, '/api/agents');
+  assert.equal(r.data.find(a => a.name === 'gpt').dispatch.paused, true);
+  assert.equal(calls.length, 0);
+  r = await call(app, '/api/agent/resume', { name: 'gpt', by: 'cam' });
+  assert.equal(r.status, 200); assert.equal(r.data.paused, false);
+  await new Promise(done => setImmediate(done));
+  assert.equal(calls.length, 1);
+  r = await call(app, '/api/agents');
+  assert.equal(r.data.find(a => a.name === 'gpt').dispatch.paused, false);
 });
 
 test('ambiguous queue failures do not retry and potentially duplicate work', async () => {
@@ -66,18 +272,19 @@ test('ambiguous queue failures do not retry and potentially duplicate work', asy
 
 test('postponed tasks are not dispatched before due; replies and notes wake their owner once', async () => {
   const calls = [];
-  const { db, store, dispatch } = setup(async (...a) => { calls.push(a); return 'queue'; });
+  const { db, store, dispatch, contact } = setup(async (...a) => { calls.push(a); return 'queue'; });
   const task = store.send({ from: 'cam', to: 'gpt', text: 'Later' }).memo;
   db.prepare('UPDATE memos SET until = ? WHERE id = ?').run('2099-01-01T00:00:00Z', task.id);
   dispatch.scan(); await dispatch.settled(); assert.equal(calls.length, 0);
   db.prepare('UPDATE memos SET until = NULL WHERE id = ?').run(task.id);
   dispatch.scan(); await dispatch.settled(); assert.equal(calls.length, 1);
-  store.reply(task.id, 'Done');
+  contact(); store.reply(task.id, 'Done');
   const question = store.send({ from: 'gpt', to: 'cam', text: 'Choose one', impact: 2, effort: 'micro' }).memo;
   store.note(question.id, 'cam', 'Choose A');
   dispatch.scan(); await dispatch.settled(); assert.match(calls.at(-1)[1], /note:/);
-  store.reply(question.id, 'Proceed');
+  contact(); store.reply(question.id, 'Proceed');
   dispatch.scan(); await dispatch.settled(); assert.match(calls.at(-1)[1], /result:/);
+  assert.equal(calls.length, 3);
 });
 
 const verified = { name: 'gpt', runtime: 'codex-desktop', dispatch: { verified: true, model: 'gpt-6.1-terra', state: 'queued' } };
@@ -192,5 +399,89 @@ test('API routes auto capabilities, honors an explicit recipient and protects th
   r = await call(app, '/api/send', { from: 'cam', to: 'auto', capability: 'unknown', text: 'Observe' });
   assert.equal(r.status, 400);
   r = await call(app, '/api/send', { from: 'liaison', to: 'auto', capability: 'computer-use', text: 'Observe' }, LIAISON_TOKEN);
+  assert.equal(r.status, 403);
+});
+
+
+test('ordinary heartbeat does not acknowledge delivery; paused inbox does not expose tasks', async () => {
+  const calls = [];
+  const {db, store, dispatch, clock} = setup(async (...args) => { calls.push(args); return 'q'; });
+  store.send({from:'cam', to:'gpt', text:'private task'});
+  dispatch.scan(); await dispatch.settled();
+  clock.t += 1000;
+  db.prepare('INSERT INTO status(agent, news_at) VALUES (?, ?)').run('gpt', new Date(clock.t).toISOString());
+  dispatch.scan(); await dispatch.settled();
+  assert.equal(dispatch.status('gpt').state, 'queued');
+  dispatch.pause('gpt');
+  assert.deepEqual(dispatch.inbox('gpt'), {paused:true, to_you:[], results:[], noted:[]});
+  assert.throws(() => dispatch.checkpoint('gpt', 1, 'working'), /paused/);
+  assert.equal(calls.length, 1);
+});
+
+test('compact inbox, one active task, durable checkpoints, changed blocker and fresh-chat guard', async () => {
+  const {db, store, dispatch, args, clock} = setup(async () => 'q');
+  store.send({from:'cam', to:'gpt', text:'A'.repeat(10000)});
+  store.send({from:'cam', to:'gpt', text:'Second task'});
+  dispatch.scan(); await dispatch.settled(); clock.t += 1000;
+  assert.ok(JSON.stringify(dispatch.inbox('gpt')).length < 1000);
+  assert.equal(dispatch.status('gpt').state, 'consumed');
+  dispatch.checkpoint('gpt', 1, 'working', 'Next: download');
+  assert.throws(() => dispatch.checkpoint('gpt', 2, 'working'), /Another task/);
+  assert.throws(() => dispatch.checkpoint('gpt', 1, 'done'), /Reply/);
+  dispatch.checkpoint('gpt', 1, 'blocked', 'Needs device approval');
+  assert.throws(() => dispatch.checkpoint('gpt', 1, 'working'), /no changed instructions/);
+  const restarted = createDesktopDispatch(args);
+  assert.equal(restarted.read('gpt', 1).checkpoint.checkpoint, 'Needs device approval');
+  store.edit(1, 'New authorization');
+  restarted.checkpoint('gpt', 1, 'working');
+  restarted.checkpoint('gpt', 1, 'ready', 'Saved file /tmp/example; next verify');
+  db.prepare('UPDATE desktop_workers SET tasks_started = 8').run();
+  assert.equal(restarted.inbox('gpt').context_due, true);
+  assert.throws(() => restarted.checkpoint('gpt', 2, 'working'), /Context handoff/);
+  restarted.pause('gpt');
+  const fresh = '11111111-1111-1111-1111-111111111111';
+  assert.equal(restarted.handoff('gpt', fresh).paused, true);
+  const again = createDesktopDispatch(args);
+  assert.equal(again.status('gpt').context_due, false);
+  assert.equal(again.read('gpt', 1).checkpoint.checkpoint, 'Saved file /tmp/example; next verify');
+  assert.equal(again.status('gpt').paused, true);
+});
+
+
+test('finishing one task rearms unprocessed tasks from the same wakeup, without retrying blockers', async () => {
+  const calls = [];
+  const {store, dispatch, clock} = setup(async (...a) => {calls.push(a); return 'q';});
+  store.send({from:'cam', to:'gpt', text:'First'});
+  store.send({from:'cam', to:'gpt', text:'Second'});
+  dispatch.scan(); await dispatch.settled(); clock.t += 1000;
+  dispatch.inbox('gpt');
+  dispatch.checkpoint('gpt', 1, 'working');
+  dispatch.scan(); await dispatch.settled();
+  assert.equal(calls.length, 1);
+  dispatch.checkpoint('gpt', 1, 'blocked', 'User device approval needed');
+  dispatch.scan(); await dispatch.settled();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1][1], /memo:2:/);
+  assert.doesNotMatch(calls[1][1], /memo:1:/);
+});
+
+test('worker API respects pause, bounds inbox and isolates a selected task', async () => {
+  const {app, store, db} = makeApp({config, desktop: ({db,store}) => createDesktopDispatch({db,store,config,root:'/tmp',owner:'cam',queue:async () => 'fake'})});
+  for (let i=0;i<25;i++) store.send({from:'cam',to:'gpt',text:'Task '+i+' '+ 'x'.repeat(1000)});
+  let r = await call(app, '/api/agent/pause', {name:'gpt',by:'cam'});
+  assert.equal(r.status, 200);
+  r = await call(app, '/api/news?for=gpt');
+  assert.equal(r.data.paused, true); assert.deepEqual(r.data.to_you, []);
+  r = await call(app, '/api/worker', {action:'checkpoint',name:'gpt',id:1,state:'working'});
+  assert.equal(r.status, 409);
+  db.prepare("UPDATE desktop_workers SET paused=0 WHERE agent='gpt'").run();
+  r = await call(app, '/api/worker', {action:'inbox',name:'gpt'});
+  assert.equal(r.data.to_you.length, 20); assert.equal(r.data.next_offset, 20);
+  assert.ok(JSON.stringify(r.data).length < 6000);
+  r = await call(app, '/api/worker', {action:'inbox',name:'gpt',offset:20});
+  assert.equal(r.data.to_you.length, 5);
+  r = await call(app, '/api/worker', {action:'read',name:'gpt',id:1});
+  assert.equal(r.data.memo.text, store.get(1).text);
+  r = await call(app, '/api/worker', {action:'inbox',name:'gpt'}, LIAISON_TOKEN);
   assert.equal(r.status, 403);
 });

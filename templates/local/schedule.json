@@ -4,6 +4,9 @@
   "items": [
     { "name": "Nightly restart", "when": "Every day, [NIGHTLY_SYNC_HOUR]:00", "where": "launchd, memo.nightly-restart", "what": "Restarts main and second, each with a recap, so the nightly sync starts in a fresh session.", "until": "" },
     { "name": "Nightly vault sync", "when": "Every day, [NIGHTLY_SYNC_HOUR]:30", "where": "launchd, memo.vault-sync", "what": "Sends second the memo that starts scripts/nightly-sync.md in the vault.", "until": "" },
-    { "name": "Daily review", "when": "Monday to Friday, [DAILY_REVIEW_HOUR]:00", "where": "launchd, memo.daily-review", "what": "Sends second the memo that starts scripts/daily-review.md in the vault.", "until": "" }
+    { "name": "Daily review", "when": "Monday to Friday, [DAILY_REVIEW_HOUR]:00", "where": "launchd, memo.daily-review", "what": "Sends second the memo that starts scripts/daily-review.md in the vault.", "until": "" },
+    { "name": "Database backup", "when": "Every day, 2:30", "where": "launchd, memo.db-backup", "what": "Copies the Memo database to ~/memo-backups and to iCloud Drive, keeps 14, and sends main a memo when the swap is very high.", "until": "" },
+    { "name": "Nightly desktop cleanup (optional)", "when": "Every day, 2:45", "where": "launchd, memo.nightly-cleanup", "what": "Quits the foreground apps that are not on the keep list and trims Chrome to one tab. Remove this line if you did not load the job.", "until": "" },
+    { "name": "Focus card refresh (optional)", "when": "Every day, 10:00 to 18:00, every 2 hours", "where": "launchd, memo.focus-refresh", "what": "Sends main the memo that starts the skill focus-card, which writes data/focus-today.json for the card Today's focus. Remove this line if you did not load the job.", "until": "" }
   ]
 }

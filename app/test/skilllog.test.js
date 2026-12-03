@@ -511,7 +511,7 @@ test('the pages open the skill dialog in place, keep the links of the System pag
     'm.parseSkillHash(location.hash)', "addEventListener('hashchange'"]) assert.ok(system.includes(part), part);
   // The open memo, the answered memo and a memo of a thread: the pet of the sender, or the circle.
   assert.match(inbox, /^import \{ headPet \} from '\/ui\/petview\.js';$/m);
-  assert.ok(inbox.includes("const pet = memo.sender === '__OWNER__' ? null : headPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone) });\n  return pet || avatar(displayName(memo.sender));"));
+  assert.ok(inbox.includes("const pet = memo.sender === '__OWNER__' ? null : headPet(memo, el, { art: artOf(memo.sender), today: todayIn(zone), graphics });\n  return pet || avatar(displayName(memo.sender));"));
   assert.equal(inbox.split('senderMark(').length - 1, 4, 'the function and its three uses');
   assert.ok(!inbox.includes("el('div', { className: 'memo-head' }, avatar("));
   // Every agent with a pet: the three of the quiz, and an agent with pictures. The liaison keeps the circle.

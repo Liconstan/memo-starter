@@ -1,3 +1,5 @@
+import { displayName } from '../ui/agentstate.js';
+
 // Keep the action from a terminal permission dialog, without its answer choices or terminal borders.
 export function permissionPrompt(text) {
   const lines = String(text || '').split('\n').map((line) => line.replace(/[\u2500-\u257f]/g, ''));
@@ -18,10 +20,15 @@ export function redactSecrets(text) {
     .replace(/(?<![A-Za-z0-9_+/=-])[A-Za-z0-9+/]{20,}={0,2}(?![A-Za-z0-9_+/=-])/g, 'redacted');
 }
 
-export function blockText(name, reason, prompt) {
-  const attach = `On the Mac, open Terminal and type: tmux attach -t memo-${name} . When you are done, press Control-b, then d, to leave the agent running.`;
+// The text of the memo for a blocked agent. The words say the name the pages show for the agent (Peeve for main,
+// ui/agentstate.js DISPLAY_NAMES); the tmux command keeps the id, which is the name of the session.
+export function blockText(id, reason, prompt) {
+  const name = displayName(id);
+  const open = `On the Mac, open the Terminal app: press Command and Space, type Terminal, press Return. In the Terminal window, type tmux attach -t memo-${id} and press Return. You now see ${name}'s screen.`;
+  const leave = `Then press Control and b together, let go, and press d. That leaves ${name} running and gives you the plain Terminal back.`;
+  const attach = `${open} ${leave}`;
   if (reason === 'sign-in') {
-    return `**${name} is blocked: Claude needs you to sign in again.**\n\n${attach} In the agent, type /login and follow the steps.\n\nThis memo closes by itself when ${name} works again.`;
+    return `**${name} is blocked: Claude needs you to sign in again.**\n\n${open} Type /login and press Return, choose your Claude account, and finish the sign-in in the browser window that opens. When ${name}'s screen says you are logged in, you are done there. ${leave}\n\nThis memo closes by itself when ${name} works again.`;
   }
   const action = permissionPrompt(prompt);
   const detail = action ? `What it asks to do:\n${action}\n\n` : '';

@@ -11,8 +11,8 @@ const run = promisify(execFile);
 const CLI = join(ROOT, 'scripts', 'memo.mjs');
 
 // The server runs in this process, so the client must run without a block of the event loop (no execFileSync).
-async function withServer(fn) {
-  const made = makeApp();
+async function withServer(fn, options) {
+  const made = makeApp(options);
   const server = await new Promise((done) => { const s = serve({ fetch: made.app.fetch, hostname: '127.0.0.1', port: 0 }, () => done(s)); });
   const url = `http://127.0.0.1:${server.address().port}`;
   const memo = async (args, env = {}) => {
@@ -142,7 +142,8 @@ test('status, recap, close, and forward', () => withServer(async ({ memo, store,
   assert.match((await memo(['forward', '1'])).stdout, /Memo 2 is sent to main with the text of memo 1\./);
   assert.match((await memo(['close', '1', 'Passed', 'to main.'])).stdout, /Memo 1 is closed\./);
   assert.equal(store.get(1).reply, 'Passed to main.');
-  assert.equal((await memo(['close', '2'])).code, 0);
+  // Memo 2 is from cam (the forward), so main closes it with a reason: see test/answered.test.js.
+  assert.equal((await memo(['close', '2', '--cancelled'])).code, 0);
   assert.equal(store.get(2).reply, null);
 }));
 
@@ -286,3 +287,44 @@ test('wait --hold takes a code', () => withServer(async ({ memo, store }) => {
   assert.match(news.stdout, /#2 from cam to main/);
   assert.doesNotMatch(news.stdout, /Held by its code/);
 }));
+
+test('memo pause and memo resume switch a desktop worker; the owner or main only', async () => {
+  const { createDesktopDispatch } = await import('../src/desktop-dispatch.js');
+  const config = [{ name: 'main', kind: 'long', dir: '~/p', model: 'm' },
+    { name: 'gpt', kind: 'remote', runtime: 'codex-desktop', desktopThread: '01a1bd0a-8401-7282-86c1-f400c82ad641' }];
+  let dispatch;
+  const desktop = ({ db, store }) => (dispatch = createDesktopDispatch({ db, config, root: ROOT, owner: 'cam', store, queue: async () => 'queue' }));
+  await withServer(async ({ memo }) => {
+    const env = { MEMO_OWNER: 'cam' };
+    const paused = await memo(['pause', '--agent', 'gpt'], env);
+    assert.equal(paused.code, 0);
+    assert.match(paused.stdout, /gpt is paused/);
+    assert.equal(dispatch.status('gpt').paused, true);
+    const refused = await memo(['resume', '--agent', 'gpt', '--as', 'gpt'], env);
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /Only cam or main/);
+    assert.match((await memo(['pause', '--agent', 'main'], env)).stderr, /not a desktop worker/);
+    const resumed = await memo(['resume', '--agent', 'gpt', '--as', 'main', '--clear'], env);
+    assert.match(resumed.stdout, /gpt is resumed: its pending events go as one message now/);
+    assert.equal(dispatch.status('gpt').paused, false);
+  }, { config, desktop });
+});
+
+test('desktop worker CLI uses compact pickup and refuses work while paused', async () => {
+  const { createDesktopDispatch } = await import('../src/desktop-dispatch.js');
+  const config = [{name:'gpt',kind:'remote',runtime:'codex-desktop',desktopThread:'11111111-1111-1111-1111-111111111111'}];
+  await withServer(async ({memo, store}) => {
+    store.send({from:'cam',to:'gpt',text:'Read only task'});
+    let r = await memo(['pause','--agent','gpt'], {MEMO_OWNER:'cam'});
+    assert.equal(r.code, 0);
+    r = await memo(['worker','inbox','--as','gpt']);
+    assert.equal(JSON.parse(r.stdout).paused, true);
+    r = await memo(['wait','--as','gpt','0.01']);
+    assert.equal(JSON.parse(r.stdout).paused, true);
+    r = await memo(['worker','checkpoint','1','working','--as','gpt','Next step']);
+    assert.equal(r.code, 1); assert.match(r.stderr, /paused/);
+    r = await memo(['worker','read','1','--as','gpt']);
+    assert.equal(JSON.parse(r.stdout).memo.text, 'Read only task');
+    assert.equal(store.get(1).state, 'open');
+  }, {config, desktop: ({db,store}) => createDesktopDispatch({db,store,config,root:'/tmp',owner:'cam',queue:async () => 'fake'})});
+});

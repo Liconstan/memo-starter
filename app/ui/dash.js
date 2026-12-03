@@ -1,4 +1,4 @@
-// The dashboard parts of the Inbox (memo 1421): the Skill Suggestion card and the Quick Access card of the side
+// The dashboard parts of the Inbox (memo 1421): the Skill Suggestion card, the Quick Access card, and the widgets "Today's focus" and "Asana: due next" of the side
 // column. The data of the skill card is that of the skill trial (memo 1418, src/registry.js): the prediction of each
 // memo and its other suggestions. No DOM code outside the builders, which take `el` of ui/common.js, so a test can
 // import the file.
@@ -117,4 +117,143 @@ export function quickAccess(items, el, { run = () => {}, icon = () => '' } = {})
     return off;
   }));
   return row;
+}
+
+// ---------- the widget "Asana: due next" (memo 1623) ----------
+// A small card of the side column, over the Today card: her open Asana tasks that have a due date, the soonest first, the overdue ones at
+// the top. The data is that of GET /api/asana/mine (src/app.js), the file data/asana-mine.json that the agents write:
+// { updated, tasks: [{ gid, name, due_on, project, parent, url }] }. The card only reads; it has no button.
+export const ASANA_TITLE = 'Asana: due next';
+export const ASANA_MAX = 10;
+export const ASANA_NONE = 'No Asana list yet.';
+// A day of the calendar, or null: 2026-02-31 and "soon" are no day, and such a task counts as one with no due date.
+const asanaDate = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const at = Date.parse(`${v}T12:00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === v ? v : null;
+};
+// When a task is due, in words relative to today (both YYYY-MM-DD, today in her time zone): "today", "tomorrow",
+// "Fri Nov 14" (with the year when it is another year), "1 day overdue", "3 days overdue".
+export function asanaDue(due, today) {
+  const days = Math.round((Date.parse(`${due}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000);
+  if (days < 0) return days === -1 ? '1 day overdue' : `${-days} days overdue`;
+  if (days === 0) return 'today';
+  if (days === 1) return 'tomorrow';
+  const part = (options) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(new Date(`${due}T12:00:00Z`));
+  const words = `${part({ weekday: 'short' })} ${part({ month: 'short' })} ${part({ day: 'numeric' })}`;
+  return due.slice(0, 4) === today.slice(0, 4) ? words : `${words}, ${due.slice(0, 4)}`;
+}
+// What the card shows. data: the answer of the server, or nothing. today: YYYY-MM-DD in her time zone.
+//   state 'none': no file yet, or an empty one (no time and no task): the card says ASANA_NONE.
+//   state 'list': rows (at most max, each { name, url, due, words, late, today, from }), more (tasks with a date past
+//   the rows), undated (tasks with no due date; they are counted, never listed), updated (the time of the file).
+// from: the project, and the parent task of a subtask: "Fundraising · part of Year-end appeal".
+export function asanaModel(data, today, max = ASANA_MAX) {
+  const tasks = Array.isArray(data?.tasks) ? data.tasks.filter((t) => t && typeof t.name === 'string' && t.name.trim()) : [];
+  const updated = typeof data?.updated === 'string' && !Number.isNaN(Date.parse(data.updated)) ? data.updated : null;
+  if (!tasks.length && !updated) return { state: 'none', rows: [], more: 0, undated: 0, updated: null };
+  // The soonest first, so the overdue ones are at the top, the longest overdue first. The same day: the order of the file.
+  const dated = tasks.map((t, i) => ({ t, i, due: asanaDate(t.due_on) })).filter((r) => r.due).sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.i - b.i));
+  const rows = dated.slice(0, max).map(({ t, due }) => ({
+    name: t.name.trim(),
+    // Only an address of Asana becomes a link; any other text shows the name with no link.
+    url: typeof t.url === 'string' && /^https:\/\/app\.asana\.com\/\S*$/.test(t.url) ? t.url : '',
+    due, words: asanaDue(due, today), late: due < today, today: due === today,
+    from: [typeof t.project === 'string' ? t.project.trim() : '', typeof t.parent === 'string' && t.parent.trim() ? `part of ${t.parent.trim()}` : ''].filter(Boolean).join(' · '),
+  }));
+  return { state: 'list', rows, more: dated.length - rows.length, undated: tasks.length - dated.length, updated };
+}
+// The line under the rows, or '': "4 more tasks with a due date. 2 tasks have no due date."
+export function asanaCount(model) {
+  const lines = [];
+  if (model.more) lines.push(`${model.more} more ${model.more === 1 ? 'task' : 'tasks'} with a due date.`);
+  if (model.undated) lines.push(model.undated === 1 ? '1 task has no due date.' : `${model.undated} tasks have no due date.`);
+  return lines.join(' ');
+}
+// The time of the file in words, so she sees how old the list is: "Updated Fri, Nov 13, 8:30 AM" in her time zone.
+export function asanaUpdated(updated, timeZone) {
+  if (!updated) return 'Updated: the file gives no time.';
+  const options = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  let when;
+  try { when = new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(new Date(updated)); } catch { when = new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(updated)); }
+  return `Updated ${when}`;
+}
+// The body of the card, under its heading (the heading is in the page, so the card has a name before the data).
+// All of it is plain text: the name of a task is a link that opens Asana in a new tab, and "overdue" is a word.
+export function asanaCard(model, el, { timeZone = 'UTC' } = {}) {
+  const box = el('div', { className: 'asana' });
+  if (model.state === 'none') { box.append(el('p', { className: 'dim asana-empty' }, ASANA_NONE)); return box; }
+  if (model.rows.length) {
+    box.append(el('ul', { className: 'asana-list' }, ...model.rows.map((r) => el('li', { className: 'asana-task' },
+      r.url ? el('a', { className: 'asana-name', href: r.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open this task in Asana, in a new tab' }, r.name) : el('span', { className: 'asana-name' }, r.name),
+      // The space is for a reader that joins the parts of a row: "Call the printer due tomorrow".
+      el('span', { className: r.late ? 'asana-due late' : r.today ? 'asana-due today' : 'asana-due' }, r.late ? r.words : `due ${r.words}`),
+      r.from ? el('small', { className: 'asana-from' }, r.from) : ''))));
+  } else box.append(el('p', { className: 'dim asana-empty' }, 'No open task with a due date.'));
+  const count = asanaCount(model);
+  if (count) box.append(el('p', { className: 'dim asana-count' }, count));
+  box.append(el('p', { className: 'dim asana-updated' }, asanaUpdated(model.updated, timeZone)));
+  return box;
+}
+
+// ---------- the card "Today's focus" (SYS-183) ----------
+// A small card of the side column, over "Asana: due next": what she is to do today (from Asana, the memos and the
+// calendar) and the time the time tracker tracked on each thing. The data is that of GET /api/focus/today (src/app.js), the
+// file data/focus-today.json that an agent writes: { updated, date, note, items: [{ title, why, url, source,
+// spent_min, matched }], other: [{ task, min }], tracked_min }. The card only reads; it has no button.
+export const FOCUS_TITLE = "Today's focus";
+// Minutes in words: "1 h 05 m", "25 m", "0 m".
+export function focusTime(min) {
+  const m = typeof min === 'number' && Number.isFinite(min) && min > 0 ? Math.round(min) : 0;
+  return m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`;
+}
+// An address the card may link to: one of Asana (a new tab), or a path of this server ("/inbox#memo-1739"). Else ''.
+export const focusUrl = (v) => (typeof v === 'string' && (/^https:\/\/app\.asana\.com\/\S*$/.test(v) || /^\/(?![\/\\])[^\s\\]*$/.test(v)) ? v : '');
+// What the card shows, or null: no file, or a file of another day than today (YYYY-MM-DD in her time zone), hides the card.
+//   rows: each { title, why, url, external, min, time, pct (its minutes against the largest of the rows, 0 to 100), matched }.
+//   other: the tasks the time tracker tracked that are part of no row, otherMin: their minutes together; note; updated.
+export function focusModel(data, today) {
+  if (!data || typeof data !== 'object' || typeof data.date !== 'string' || data.date !== today) return null;
+  const mins = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+  const text = (v) => (typeof v === 'string' ? v.trim() : '');
+  const items = (Array.isArray(data.items) ? data.items : []).filter((t) => t && text(t.title));
+  const top = Math.max(0, ...items.map((t) => mins(t.spent_min)));
+  const rows = items.map((t) => {
+    const url = focusUrl(t.url);
+    const min = mins(t.spent_min);
+    return { title: text(t.title), why: text(t.why), url, external: Boolean(url) && !url.startsWith('/'), min, time: focusTime(min), pct: top ? Math.round((min / top) * 100) : 0,
+      matched: Array.isArray(t.matched) ? t.matched.map(text).filter(Boolean) : [] };
+  });
+  const other = (Array.isArray(data.other) ? data.other : []).filter((t) => t && text(t.task)).map((t) => ({ task: text(t.task), min: mins(t.min), time: focusTime(mins(t.min)) }));
+  return { rows, other, otherMin: other.reduce((sum, t) => sum + t.min, 0), note: text(data.note),
+    updated: typeof data.updated === 'string' && !Number.isNaN(Date.parse(data.updated)) ? data.updated : null };
+}
+// The line at the foot: "tracked time · updated 25 min ago". age: the words of a time (ui/common.js age).
+export const focusFrom = (updated, age) => `tracked time · ${updated ? `updated ${age(updated)}` : 'the file gives no time'}`;
+// The body of the card, under its heading. All of it is plain text (el sets text, never HTML): a row for each thing
+// with its title (a link when it has an address), the time, a thin bar against the largest row, and the reason in
+// small dim words; then the other tracked time, with its tasks in a <details>; then the source and the age.
+export function focusCard(model, el, { age = () => '' } = {}) {
+  const box = el('div', { className: 'focus' });
+  if (model.note) box.append(el('p', { className: 'dim focus-note' }, model.note));
+  if (model.rows.length) {
+    box.append(el('ul', { className: 'focus-list' }, ...model.rows.map((r) => {
+      const fill = el('span', { className: 'focus-fill' });
+      fill.style?.setProperty('--pct', `${r.pct}%`);
+      const bar = el('span', { className: 'focus-bar' }, fill);
+      bar.setAttribute('aria-hidden', 'true');
+      const name = !r.url ? el('span', { className: 'focus-name' }, r.title)
+        : r.external ? el('a', { className: 'focus-name', href: r.url, target: '_blank', rel: 'noopener noreferrer', title: 'Open this task in Asana, in a new tab' }, r.title)
+          : el('a', { className: 'focus-name', href: r.url }, r.title);
+      return el('li', { className: 'focus-item', title: r.matched.length ? `Tracked as: ${r.matched.join('; ')}` : '' },
+        name, el('span', { className: r.min ? 'focus-time' : 'focus-time none' }, r.time), bar, r.why ? el('small', { className: 'focus-why' }, r.why) : '');
+    })));
+  } else box.append(el('p', { className: 'dim focus-empty' }, 'Nothing is listed for today.'));
+  const line = `Other tracked time: ${focusTime(model.otherMin)}`;
+  if (model.other.length) {
+    box.append(el('details', { className: 'focus-other' }, el('summary', {}, line),
+      el('ul', { className: 'focus-other-list' }, ...model.other.map((t) => el('li', {}, el('span', { className: 'focus-other-task' }, t.task), el('span', { className: 'focus-other-time' }, t.time))))));
+  } else box.append(el('p', { className: 'dim focus-other' }, line));
+  box.append(el('p', { className: 'dim focus-from' }, focusFrom(model.updated, age)));
+  return box;
 }

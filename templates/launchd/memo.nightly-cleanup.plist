@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Optional, for a Mac with little memory that nobody uses at night. Each night at 2:45 (the clock of this Mac): quits the foreground apps that are not on the keep list and trims Google Chrome to one tab, so the nightly sync has memory. Do NOT load it on a Mac where you leave your own work open overnight. Run the script once by hand with the option dry-run first: it only reports, and macOS asks for the Automation permission. To keep more apps open, add a key EnvironmentVariables with MEMO_KEEP_APPS (names with commas between them). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>memo.nightly-cleanup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>[MEMO_APP_PATH]/scripts/nightly-cleanup.sh</string>
+  </array>
+  <key>WorkingDirectory</key><string>[MEMO_APP_PATH]</string>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>45</integer></dict>
+  <key>StandardOutPath</key><string>[MEMO_APP_PATH]/data/nightly-cleanup.log</string>
+  <key>StandardErrorPath</key><string>[MEMO_APP_PATH]/data/nightly-cleanup.log</string>
+</dict>
+</plist>

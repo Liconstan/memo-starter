@@ -4,27 +4,41 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { imageNames, fileLinks, videoLinks, FILE_NAME, VIDEO_NAME, extension, safeFileName, expiryWords } from '../ui/attach.js';
+import { who, whoText } from '../src/who.js';
 import { modelVersioned, VERSION_WORD, FAMILY_WORD } from '../src/models.js';
+import { fixesPaths, fixOn, logFix, timer } from '../src/memory-fixes.js';
+import { helperBlock, memoryIndexFiles } from '../src/helper-checklist.js';
 
 const USAGE = `Usage:
-  memo send --from <name> --to <name|auto> [--capability general|image-generation|computer-use] [--impact 1-5 --effort micro|short|hour|half-day|day] [--due YYYY-MM-DD] [--tag <tag> ...] [--title <name>] [--next <step>] [--re <id>,<id>] [--ws <code>] [--] <text>
+  memo send --from <name> --to <name|auto> [--capability general|image-generation|computer-use] [--impact 1-5 --effort micro|short|hour|half-day|day] [--due YYYY-MM-DD] [--tag <tag> ...] [--title <name>] [--next <step>] [--re <id>,<id> | --no-re] [--ws <code>] [--] <text>
   memo tag <id> <tag> [<tag> ...]
   memo untag <id> <tag> [<tag> ...]
   memo postpone <id> <YYYY-MM-DD> | memo postpone <id> now
   memo reply <id> <text>
-  memo close <id> [<text>]
+  memo close <id> [--routine | --cancelled] [<text>]
   memo edit <id> [--] <new text>
   memo brief <id> [--title <name>] [--next <step>]
+  memo checklist [<keyword> ...]         (the block to paste into the brief of a helper: the retrieval checklist, the
+                 safety lines, and the lines of lessons.md and of your memory index that hold a keyword)
   memo note <id> --from <name> [--] <text>
   memo compact <id> --from <name> [--title <name>] [--next <step>] [--] <new text>
   memo ack <id> [<id> ...]
   memo forward <id> [--to <agent>]
-  memo status --as <agent> <text>
+  memo status --as <agent> <text>        (name the memo you work on: "Memo 1941: ...", "(1941)" or its code, SYS-178)
   memo helper --as <agent> start <label> <model> | memo helper --as <agent> done <label> | memo helper --as <agent> list
                  (<model> with its version: "fable 5.1" or claude-fable-5-1, shown as Fable 5.1 in the Inbox)
   memo recap --as <agent> <text>
+  memo pause --agent <worker> [--as main]            (a desktop worker: no wakeup is queued and no stall alarm fires)
+  memo resume --agent <worker> [--as main] [--clear] (the pending events go as one message; --clear: do not wait for
+                 contact on a wakeup that is still queued. The owner or main only; with no --as it is the owner)
+  memo worker inbox --as <agent>
+  memo worker read <id> --as <agent>
+  memo worker checkpoint <id> <working|ready|blocked|done> --as <agent> <compact progress and next step>
+  memo worker handoff <new-chat-uuid> --as <agent> (owner-authorized, paused worker only; stays paused)
   memo list --to <name>
   memo search [--limit <n>] [--] <words>   (all memos, open and closed, that hold each word; newest first)
+  memo who <name>                        (the people files a name can mean: by name, nickname, alias and _settled.md,
+                 each with its organisation and last contact; "ambiguous: N candidates" or "no file")
   memo prompt --as <agent>
   memo image <path> [<text that describes the image>]
   memo file <stored-name> [<dir>]        (a file, or a video while Memo still has it)
@@ -36,6 +50,13 @@ const USAGE = `Usage:
 A memo to the owner needs --impact and --effort. --title and --next are the brief for the compact view of the Inbox.
 --re names the memos that the new memo answers or continues (its origins), for the Back and Forward buttons of the Inbox;
 a memo that says "memo 355" in its text is linked to memo 355 without it.
+memo status records the memo that its text names as your current memo, when it is an open memo to you or a memo you
+sent. memo send to the owner with no --re then takes it as --re, and prints "--re 1941 filled from your status".
+--no-re sends the memo with no origin: use it for a memo on a different subject.
+memo close of a memo from the owner is refused until a memo from you to the owner has --re <id>: the text of a close
+does not reach the Inbox, so the answer goes there as its own memo first, and the refusal prints the command.
+--routine closes a scheduled memo that needs no answer memo (a nightly sync, a daily review, a focus card refresh,
+a meeting follow-up). --cancelled closes a task that the owner took back.
 --ws gives the memo a workstream code from workstreams.json (REL, FUND, OPS, ...): the memo is then OPS-14, the next
 number in that code. With --re and no --ws, the memo takes the code of the memo it answers.
 <id> is the number of a memo, or its code: memo close OPS-14. memo search OPS-14 finds the memo with that code.
@@ -55,8 +76,14 @@ function fileEnv() {
 }
 const file = fileEnv();
 const token = process.env.MEMO_TOKEN || file.MEMO_TOKEN;
+const ownerName = process.env.MEMO_OWNER || file.MEMO_OWNER || 'owner';
 // MEMO_URL is for a server on a different computer, for example https://memo.your-tailnet.ts.net
 const base = (process.env.MEMO_URL || file.MEMO_URL || `http://127.0.0.1:${file.PORT || 3280}`).replace(/\/+$/, '');
+
+// The memory fixes of memo 1724 (src/memory-fixes.js): their switch file, their timing log and the vault. The commands
+// in LOCAL read files on this computer and do not ask the server, so they need no token.
+const fixes = fixesPaths(root, { ...process.env, MEMO_LOCAL: process.env.MEMO_LOCAL || file.MEMO_LOCAL, MEMO_VAULT: process.env.MEMO_VAULT || file.MEMO_VAULT });
+const LOCAL = ['checklist', 'who'];
 
 function fail(message) {
   console.error(message);
@@ -88,9 +115,11 @@ async function call(path, body, { soft = false } = {}) {
   return data;
 }
 
-const OPTIONS = ['from', 'to', 'as', 'impact', 'effort', 'due', 'hold', 'days', 'every', 'after', 'by', 'tag', 'title', 'next', 'limit', 're', 'ws', 'capability'];
+const OPTIONS = ['from', 'to', 'as', 'impact', 'effort', 'due', 'hold', 'days', 'every', 'after', 'by', 'tag', 'title', 'next', 'limit', 're', 'ws', 'capability', 'agent', 'offset'];
 // An option that can come more than one time. Its value is a list.
 const REPEATED = ['tag'];
+// An option with no value: --no-re (memo send), --routine and --cancelled (memo close).
+const SWITCHES = ['no-re', 'routine', 'cancelled', 'clear'];
 function parse(argv) {
   const flags = {};
   const rest = [];
@@ -99,6 +128,7 @@ function parse(argv) {
     if (a === '--') { rest.push(...argv.slice(i + 1)); break; }
     if (a.startsWith('--')) {
       const key = a.slice(2);
+      if (SWITCHES.includes(key)) { flags[key] = true; continue; }
       if (!OPTIONS.includes(key)) fail(`${a} is not a known option. Put -- before text that starts with two hyphens.`);
       if (i + 1 >= argv.length) fail(`${a} needs a value.`);
       if (REPEATED.includes(key)) (flags[key] ||= []).push(argv[++i]);
@@ -156,7 +186,7 @@ async function showAll(memos, own = false) {
       const path = await localImage(name);
       lines.push(path ? `Image ${name} is the file ${path}. Open the file to see the image.` : `Image ${name}: memo could not get the file. Run the command again.`);
     }
-    // A file can be 20 MB, so the client gets it only on request.
+    // A file can be large (FILE_MAX_BYTES in ui/attach.js), so the client gets it only on request.
     for (const f of fileLinks(brought(c, own))) lines.push(`File "${f.label}" is attached. To get it, run: memo file ${f.name}`);
     // A video is kept 48 hours, or until its memo closes: the line says when it goes. Its still frames are the images above.
     for (const v of videoLinks(brought(c, own))) lines.push(await videoLine(v));
@@ -222,8 +252,11 @@ const commands = {
       capability: flags.capability,
       impact: flags.impact === undefined ? undefined : Number(flags.impact),
       effort: flags.effort, due: flags.due, tags: flags.tag, title: flags.title, next: flags.next, re: flags.re, ws: flags.ws,
+      no_re: flags['no-re'],
     });
     console.log(`Memo ${label(r.memo)} is sent to ${r.memo.recipient}.${r.memo.tags?.length ? ` Tags: ${r.memo.tags.join(' ')}.` : ''}`);
+    // The server took the origin from the status line of the sender (memo status), because the command had no --re.
+    if (r.re_filled) console.log(`--re ${label(r.re_filled)} filled from your status. For a memo on a different subject, use --no-re.`);
     if (r.corrections.length) {
       console.log('The owner changed the impact of your last memos. Use this when you select an impact:');
       for (const k of r.corrections) console.log(`  memo ${k.memo_id}: ${k.old_impact} to ${k.new_impact} ("${k.text.replace(/\s+/g, ' ')}")`);
@@ -246,6 +279,14 @@ const commands = {
     const m = await call('/api/brief', { id, title: flags.title, next: flags.next, by: flags.as });
     console.log(`Memo ${label(m)} has the brief: ${m.title || '(no title)'} · next: ${m.next || '(no next step)'}.`);
   },
+  // The block for the brief of a helper (memo 1724, src/helper-checklist.js). It reads files on this computer only.
+  async checklist() {
+    if (!fixOn(fixes, 'checklist')) { console.log(`memo checklist is off (${fixes.switchPath}). Write the brief as before.`); return; }
+    const done = timer();
+    const block = helperBlock({ vault: fixes.vault, keywords: rest, memoryFiles: memoryIndexFiles() });
+    process.stdout.write(block);
+    logFix(fixes, 'checklist', done(), { bytes: Buffer.byteLength(block), keywords: rest.length, matches: (block.match(/^- (manager memory|lessons\.md line \d+): /gm) || []).length });
+  },
   // A message in an open memo to the owner. The memo stays open.
   async note() {
     const id = memoId(rest[0]);
@@ -260,7 +301,8 @@ const commands = {
   },
   async close() {
     const id = memoId(rest[0]);
-    const m = await call('/api/close', { id, text: rest.slice(1).join(' ') || undefined, by: flags.as });
+    if (flags.routine && flags.cancelled) fail('Give --routine or --cancelled, not the two.');
+    const m = await call('/api/close', { id, text: rest.slice(1).join(' ') || undefined, by: flags.as, routine: flags.routine, cancelled: flags.cancelled });
     console.log(`Memo ${label(m)} is closed.`);
   },
   async ack() {
@@ -296,8 +338,9 @@ const commands = {
     console.log(`${r.timeZone}, seen ${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`);
   },
   async status() {
-    await call('/api/status', { agent: need('as'), text: rest.join(' ') });
-    console.log('The status is saved.');
+    const r = await call('/api/status', { agent: need('as'), text: rest.join(' ') });
+    // The memo that the text names: memo send to the owner with no --re takes it as its origin.
+    console.log(r.memo ? `The status is saved. Your current memo is ${label(r.memo)}: memo send to the owner with no --re gets --re ${r.memo.id}.` : 'The status is saved.');
   },
   // The helpers (subagents) of an agent, under the agent on the Agents page. The label is one or more words;
   // for start, the last word is the model, with its version: memo helper --as main start "Vault sync" "fable 5.1"
@@ -324,6 +367,15 @@ const commands = {
       for (const h of me.helpers) console.log(`${h.running ? 'Running' : 'Done'}: ${h.label} (${h.model}), ${h.running ? `since ${when(h.started)}` : `${when(h.started)} to ${when(h.ended)}`}`);
     } else fail(USAGE);
   },
+  // The pause switch of a desktop worker. by: --as, or the owner (MEMO_OWNER) for a command she types herself.
+  async pause() {
+    const r = await call('/api/agent/pause', { name: need('agent'), by: flags.as ?? ownerName });
+    console.log(`${r.name} is paused: no wakeup is queued until memo resume --agent ${r.name}.`);
+  },
+  async resume() {
+    const r = await call('/api/agent/resume', { name: need('agent'), by: flags.as ?? ownerName, clear: flags.clear === true });
+    console.log(`${r.name} is resumed: its pending events go as one message${r.cleared ? ' now' : ', after its contact if a wakeup is still queued'}.`);
+  },
   async recap() {
     await call('/api/recap', { agent: need('as'), text: rest.join(' ') });
     console.log('The recap is saved.');
@@ -346,6 +398,16 @@ const commands = {
       if (c.reply) console.log(`  Reply: ${short(c.reply, 240)}`);
       for (const n of c.notes || []) console.log(`  Note from ${n.author}: ${short(n.text, 160)}`);
     }
+  },
+  // Who a name can be, from the people files of the vault (memo 1724, src/who.js). It reads files on this computer only.
+  async who() {
+    const name = rest.join(' ').trim();
+    if (!name) fail('Give a name: memo who <name>');
+    if (!fixOn(fixes, 'who')) { console.log(`memo who is off (${fixes.switchPath}). Look in people/ of the vault as before: ls people | grep -i <name>, and people/_index.md.`); return; }
+    const done = timer();
+    const r = who(fixes.vault, name);
+    process.stdout.write(whoText(r));
+    logFix(fixes, 'who', done(), { candidates: r.candidates.length, verdict: r.verdict });
   },
   // Stores an image file in Memo and prints the Markdown that shows it. Put the printed text into a memo.
   async image() {
@@ -402,6 +464,15 @@ const commands = {
       for (const t of ticks) console.log(`${line(t)}\n  ${t.from} to ${t.to}: ${t.states.map((s) => (s === 'done' ? 'd' : s === 'skip' ? 's' : '.')).join('')}  done ${t.done}, skipped ${t.skipped}`);
     } else fail(USAGE);
   },
+  async worker() {
+    const [action, id, state, ...text] = rest;
+    const payload = { action, name: need('as') };
+    if (action === 'inbox') payload.offset = Number(flags.offset || 0);
+    if (action === 'read' || action === 'checkpoint') payload.id = memoId(id);
+    if (action === 'checkpoint') Object.assign(payload, { state, text: text.join(' ') });
+    if (action === 'handoff') Object.assign(payload, { thread: id, by: ownerName });
+    console.log(JSON.stringify(await call('/api/worker', payload), null, 2));
+  },
   async wait() {
     const who = need('as');
     const minutes = rest[0] === undefined ? 10080 : Number(rest[0]);
@@ -414,6 +485,10 @@ const commands = {
     for (;;) {
       const news = await call(`/api/news?for=${query(who)}`, undefined, { soft: true });
       if (news) {
+        if (Object.hasOwn(news, 'paused')) {
+          console.log(JSON.stringify(news, null, 2));
+          return;
+        }
         const fresh = news.to_you.filter((c) => !held(c));
         const noted = news.noted || [];
         if (fresh.length || news.results.length || noted.length) {
@@ -440,5 +515,5 @@ const commands = {
 };
 
 if (!Object.hasOwn(commands, command ?? '')) fail(USAGE);
-if (!token) fail('MEMO_TOKEN is not set. See .env.example.');
+if (!token && !LOCAL.includes(command)) fail('MEMO_TOKEN is not set. See .env.example.');
 await commands[command]();

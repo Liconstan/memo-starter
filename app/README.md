@@ -95,7 +95,7 @@ On a phone (a window up to 52rem wide), the four counters (open memos, due soon,
 
 **ADHD mode (memo 1513).** The button **ADHD mode** next to the capture field says its state (`aria-pressed`, and a small word On or Off). On, the first time and by default: the Inbox with all its widgets. Off: only the capture field, the three memos of the highest priority (the first three of the queue, in its order, with no filter), and the button; everything else is off the page, not folded. The browser of each device keeps the choice (`localStorage`, `memo-adhd-mode`), as it keeps the filter and the theme: the server has no place for a preference. A link to a memo that is not one of the three shows the whole Inbox for that visit.
 
-**Minimal view (memo 1531).** She picks what shows with ADHD mode off: in the card Quick Access, the button **Layout** opens the settings "Minimal view (ADHD mode off)", a box for each widget of the Inbox (`ui/filter.js` `MINIMAL_WIDGETS`). The capture field and the ADHD mode button always show. "Top 3 memos" is on until she turns it off; every other widget (the clock and next meeting, the meeting brief, the agents, Skill Suggestion, Today, Quick Access, Keys, the side bar, the Refresh button) is off until she turns it on. A change applies at once. With ADHD mode on, everything shows. The choice and the mode itself are the same on each of her devices (memo 1537): the server keeps them in `data/prefs.json` (`GET /api/prefs`, and `PUT` or `POST /api/prefs` with `adhd` (`on`, `off`), `minimal` (the keys of the widgets, with commas), or both; the owner only; any other name or value is refused). The Inbox loads them at its start and each time it shows again, and sends each change. The browser keeps a copy (`localStorage`, the keys `memo-adhd-mode` and `memo-minimal-view`) for the first paint and for a time with no server. A choice that a device had before, and that is not just the default, goes up one time when the server has none.
+**Minimal view (memo 1531).** She picks what shows with ADHD mode off: in the card Quick Access, the button **Layout** opens the settings "Minimal view (ADHD mode off)", a box for each widget of the Inbox (`ui/filter.js` `MINIMAL_WIDGETS`). The capture field and the ADHD mode button always show. "Top 3 memos" is on until she turns it off; every other widget (the clock and next meeting, the meeting brief, the agents, Today's focus, Asana due next, Skill Suggestion, Today, Quick Access, Keys, the side bar, the Refresh button) is off until she turns it on. A change applies at once. With ADHD mode on, everything shows. The choice and the mode itself are the same on each of her devices (memo 1537): the server keeps them in `data/prefs.json` (`GET /api/prefs`, and `PUT` or `POST /api/prefs` with `adhd` (`on`, `off`), `minimal` (the keys of the widgets, with commas), or both; the owner only; any other name or value is refused). The Inbox loads them at its start and each time it shows again, and sends each change. The browser keeps a copy (`localStorage`, the keys `memo-adhd-mode` and `memo-minimal-view`) for the first paint and for a time with no server. A choice that a device had before, and that is not just the default, goes up one time when the server has none.
 
 The page loads the list and the agents each 15 seconds while the owner does not type in a reply field, and the drafts each 5 seconds (see Drafts). It loads them at once with the **Refresh** button in the header, and the moment the page comes to the front again: on a phone the clocks of a page in the background stand still, so the list could be minutes old when the app opens again. A reply field with a keystroke in the last 3 seconds holds the list as it is; a new list keeps the focus and the cursor of the reply field. `GET /api/queue` also gives `started`, the time of the start of the server: a page from before a restart loads itself again at its next load (not the GitHub Pages copy). The server reads the pages and the files of `ui/` from disk at each request and sends them with `Cache-Control: no-cache` and an ETag, so a refresh always gets the files of this moment; the routes of the API come with a start of the server.
 
@@ -157,7 +157,7 @@ In the Inbox, the owner can attach images to a new memo, a reply, and a note: wi
 
 The same icon, a paste, or a drop also attaches other files to a new memo, a reply, or a note. An image keeps the image path above. Each other file becomes a link line with its name, for example `[report.pdf](file:0123456789abcdef.pdf)`, and the Inbox shows it as a download link.
 
-- The types are PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, text, Markdown, JSON, HTML (`.html`, `.htm`), and HEIC/HEIF images (`.heic`, `.heif`), with a limit of 20 MB. The server checks the content: the PDF signature, the zip of an Office file, valid UTF-8 text for the text types and HTML, and the `ftyp` box with a HEIF brand (`heic`, `heix`, `hevc`, `heim`, `heis`, `mif1`, `msf1`) for HEIC/HEIF. It refuses all other files, for example SVG, JavaScript, an executable, and a plain zip.
+- The types are PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, text, Markdown, JSON, JSON Lines (`.jsonl`, `.ndjson`), HTML (`.html`, `.htm`), and HEIC/HEIF images (`.heic`, `.heif`), with a limit of 100 MB. The server checks the content: the PDF signature, the zip of an Office file, valid UTF-8 text for the text types and HTML, and the `ftyp` box with a HEIF brand (`heic`, `heix`, `hevc`, `heim`, `heis`, `mif1`, `msf1`) for HEIC/HEIF. It refuses all other files, for example SVG, JavaScript, an executable, and a plain zip.
 - HTML and HEIC/HEIF are only downloads, never shown in the page: HTML comes back as `text/plain`, and HEIC/HEIF as `image/heic` or `image/heif`, each with `Content-Disposition: attachment` and `nosniff`.
 - The files are in `data/files/` (code in `src/files.js`). The name comes from the content. A small `<name>.json` next to the file keeps the original name. Copy `data/files/` for a backup too.
 - A request for a file needs the full token. The answer is always a download (`Content-Disposition: attachment`) with a fixed type; a text or HTML file is `text/plain`, so the browser never shows a file as a page.
@@ -215,6 +215,25 @@ The top of the Inbox shows the clock, the date with its weekday, and the next me
 - None of these routes is among the reads of the GitHub copy of the Inbox.
 
 The side column has two cards beside the calendar. **Skill Suggestion** shows the predicted skill of the memo in view (the skill trial, `src/registry.js`), whether its agent has it, and up to three other suggestions (`GET /api/skills/others`); **Use Skill** opens the memo and writes "Use the skill <name> for this memo." into its reply field, and sends nothing. **Quick Access** links to the charters and the skills on the System page, puts you in the agent picker (Routing), changes the theme, and opens the settings of the minimal view (Layout).
+
+### Today's focus
+
+A small card of the side column, over "Asana: due next" (SYS-183): what you are to do today (from Asana, the memos and the calendar) and the time the time tracker tracked on each thing. Each row has the title (a link when it has an address: Asana opens in a new tab, a memo opens in this page), the time ("1 h 05 m"), a thin bar against the largest row, and the reason in small words. Under the rows: "Other tracked time: 2 h 10 m", with those tasks behind it, and "tracked time · updated 25 min ago".
+
+- The server has no token of a time tracker and no Asana token. An agent writes `data/focus-today.json`: `{"updated": "2026-11-15T18:00:00Z", "date": "2026-11-15", "note": "...", "items": [{"title": "...", "why": "due today in Asana", "url": "https://app.asana.com/0/0/123", "source": "asana", "spent_min": 65, "matched": ["..."]}], "other": [{"task": "...", "min": 25}], "tracked_min": 353}`. `url` is an address of `app.asana.com`, a path of this server (`/inbox#memo-1739`) or nothing; `source` is `asana`, `memo` or `calendar`.
+- `GET /api/focus/today` gives the file (the owner only; read only). A missing or broken file gives `"date": null`. The card is hidden when there is no file or its `date` is not today in your time zone.
+- The Inbox asks at its start, each 5 minutes and with the Refresh button. The route is not among the reads of the GitHub copy of the Inbox. In the minimal view its box is "Today's focus" (the key `focus`).
+- `templates/launchd/memo.focus-refresh.plist` of the kit sends the agent main a memo each day at 10:00, 12:00, 14:00, 16:00 and 18:00 that asks for a new file.
+
+### Asana: due next
+
+A small card of the side column, between Skill Suggestion and Today (memo 1623): your open Asana tasks that have a due date, the soonest first and the overdue ones at the top, at most 10. Each row has the name of the task (a link that opens it in Asana in a new tab), when it is due in words relative to today in your time zone ("due today", "due tomorrow", "due Fri Nov 14", "3 days overdue"), and the project in small words. Tasks with no due date are counted in one line and not listed. The last line, "Updated Fri, Nov 13, 8:30 AM", is the time of the file, so an old list shows as old. With no file, or an empty one, the card says "No Asana list yet."
+
+- The server has no Asana token and asks Asana nothing. An agent writes `data/asana-mine.json`: `{"updated": "2026-11-13T16:30:00Z", "tasks": [{"gid": "123", "name": "...", "due_on": "2026-11-14", "project": "Fundraising", "parent": "optional parent task name", "url": "https://app.asana.com/0/0/123"}]}`. Only open tasks belong in it; `due_on` is `YYYY-MM-DD` or nothing.
+- `GET /api/asana/mine` gives the file (the owner only; read only, the route writes nothing). A missing or broken file gives `{"updated": null, "tasks": []}`. A task with no name is left out, and only an address of `app.asana.com` becomes a link.
+- The Inbox asks at its start, each 5 minutes and with the Refresh button. The route is not among the reads of the GitHub copy of the Inbox. In the minimal view its box is "Asana due next" (the key `asana`).
+
+The side column has two more cards. **Skill Suggestion** shows the predicted skill of the memo in view (the skill trial, `src/registry.js`), whether its agent has it, and up to three other suggestions (`GET /api/skills/others`); **Use Skill** opens the memo and writes "Use the skill <name> for this memo." into its reply field, and sends nothing. **Quick Access** links to the charters, the skills and the Integrations section of the System page, puts you in the agent picker (Routing), and changes the theme; Layout is not built yet and says so.
 
 ### Your time zone, for the agents
 
@@ -319,9 +338,11 @@ Each agent has a pet that stands for it on the Agents page, in the agent strip o
 
 Each pet has its own manner, from the quiz of memo 1252 (`sceneOf` in `ui/petview.js`):
 
-- Peeve (`main`) checks on her, calm, saves energy. Upset, it looks unbothered but grumpy: ears back, half-closed eyes, no fidgeting, a flick of the tail now and then. Idle or happy, now and then it curls up as a little spoon with a heart: one window of 5 minutes in 4, by the clock (`cuddleMoment` in `ui/pets.js`), so every device shows the same moment and it is not every time.
-- Darkness (`second`) follows her room to room talking. Working, it chatters in a speech bubble. Waiting on her, its bubbles grow and come faster the longer its oldest open memo to her has waited (`waitLevel`: under an hour 1, under 6 hours 2, under a day 3, longer 4; `memos_from` in `GET /api/agents` carries each memo's `created`). Upset, it hides in a box, only its ears and wide eyes over the edge, and holds still. Asleep, it stumbles or stretches once in a while.
-- Landon (`gpt`) is at the door when she comes home. Waiting on her, it sits in a door frame. Upset, it stays still and silent, mouth closed, eyes to the side, with one small offended huff now and then. Really excited (a row with a quick big win, below), it twirls.
+Pronouns: Peeve and Landon are he and his, Darkness is she and her. Every agent uses them when it writes about a pet.
+
+- Peeve (`main`) checks on her, calm, saves energy. Upset, he looks unbothered but grumpy: ears back, half-closed eyes, no fidgeting, a flick of the tail now and then. Idle or happy, now and then he curls up as a little spoon with a heart: one window of 5 minutes in 4, by the clock (`cuddleMoment` in `ui/pets.js`), so every device shows the same moment and he is not every time.
+- Darkness (`second`) follows her room to room talking. Working, she chatters in a speech bubble. Waiting on her, her bubbles grow and come faster the longer her oldest open memo to her has waited (`waitLevel`: under an hour 1, under 6 hours 2, under a day 3, longer 4; `memos_from` in `GET /api/agents` carries each memo's `created`). Upset, she hides in a box, only her ears and wide eyes over the edge, and holds still. Asleep, she stumbles or stretches once in a while.
+- Landon (`gpt`) is at the door when she comes home. Waiting on her, he sits in a door frame. Upset, he stays still and silent, mouth closed, eyes to the side, with one small offended huff now and then. Really excited (a row with a quick big win, below), he twirls.
 
 The pet shows how the agent feels, from the signals the server already gives in `GET /api/agents` (`feelingOf` in `ui/pets.js`, one pure function with its tests in `test/pets.test.js`). The first rule that applies wins:
 
@@ -348,6 +369,8 @@ A picture of a real pet can take the place of the drawing. Put it in `~/memo-pet
 - `<agent>.webp`, `<agent>-<feeling>.webp` (or `.gif`): the animated picture, with the same names. For example `main-happy.webp`.
 
 When one name has several files, the server takes the first of this order: `.webp`, `.gif`, `.png`, `.jpg`, `.jpeg`. So `main.webp` shows and `main.png` beside it is kept as its still picture. The file of a feeling goes before the plain file whatever their types: with `main-happy.png` and `main.webp`, the happy pet is the PNG. A `.webp` or a `.gif` counts as animated by its type alone, so save a still picture as PNG or JPEG.
+
+During December in Los Angeles time, matching files in `agent-pets/seasonal/christmas/` take precedence. A feeling without a Christmas file uses its regular pose. The regular files resume in January; keep PNGs next to seasonal GIFs for reduced motion.
 
 The agent name is the name in `agents.json`, in small letters. The server reads the folder at most once in 10 seconds, so a new file shows within a few seconds with no restart. `GET /api/agents` gives each agent its `art`, `{ any, feelings, animated, still }` or null: `animated` lists which of `any` and the feelings have an animated picture, and `still` lists which of those have a still file of the same name too. The pages ask for `/ui/pet/<agent>/<feeling>` (or `/any`) only when a file exists, and `?still=1` asks for the still file of the same name; the route takes a name of the form of an agent name and a feeling of the list, nothing else, so it gives only files of that folder (`src/pets.js`). The pictures need no token, as the pages do. A picture that does not load gives the drawing back.
 
@@ -465,6 +488,11 @@ scripts/memo search --limit 10 venue boston
 
 `--re` names the memos that a new memo answers or continues, for the Back and Forward buttons of the Inbox ("The thread of a memo"). A memo that says "memo 355" in its text is linked to memo 355 without it.
 
+**Each answer is a linked memo.** The text of a close does not reach the Inbox, so an answer to the owner goes there as its own memo, linked to her memo with `--re`. Two parts of Memo hold this:
+
+- `memo status --as main "Memo 1941: I check the prices."` records memo 1941 as the current memo of the agent. The text names it as `Memo 1941`, as `(1941)` or by its code (`SYS-178`), and it counts when it is an open memo to the agent or a memo that the agent sent. `memo send` from the agent to the owner with no `--re` then takes it as `--re`, and prints `--re 1941 filled from your status`. `--no-re` sends a memo with no origin. A status line that names no memo ends the current memo, and so does the close of the task.
+- `memo close` by an agent of a memo from the owner is refused until a memo from that agent to the owner has `--re <id>`; the refusal prints the `memo send` command. `memo close <id> --routine` closes a scheduled memo that needs no answer memo (a nightly sync, a daily review, a focus card refresh, a meeting follow-up), and `memo close <id> --cancelled` a task that the owner took back; the `close` event keeps the reason. The owner closes her own memos freely, and the closes that the server does by itself have no check.
+
 ### Workstream codes
 
 A memo can carry a workstream code, so the owner and the agents speak of `OPS-14, Insurance renewal` and not of memo 906. The codes are in `workstreams.json`, an object of code to description; the file in the repository is an example (REL, SPEC, FUND, OPS, PROG, COMM, SYS, ME), and your own goes in `local/workstreams.json` (see "Your own files"). A code is 2 to 8 capital letters or digits.
@@ -492,7 +520,7 @@ The table `events` of the database keeps one row for each decision on a memo, fo
 | Kind | When | Facts in the payload |
 |---|---|---|
 | `send` | A memo is created. | `text`, `next`, `due`, `tags`, `re`, `trusted`; `compacted_from` or `forwarded_from` for a memo that a compact or a forward made |
-| `reply`, `close` | The memo gets its reply, or closes. | `text`; for the owner, on a memo to her: `seconds_since_sent`, `seconds_since_first_seen`, `seconds_since_inbox_load` |
+| `reply`, `close` | The memo gets its reply, or closes. | `text`; for the owner, on a memo to her: `seconds_since_sent`, `seconds_since_first_seen`, `seconds_since_inbox_load`; for a close with `--routine` or `--cancelled`: `routine` or `cancelled` |
 | `note` | A note in an open memo. | `note_id`, `text` |
 | `edit` | The sender changes the text. | `old_text`, `new_text` |
 | `brief` | The title or the next step changes. | `old_title`, `new_title`, `old_next`, `new_next` |
@@ -564,6 +592,11 @@ To scan a range by hand: `scripts/pre-push-scan.sh --range origin/main..main`
 | `scripts/memo.mjs` | The command-line client. |
 | `scripts/agent.sh` | Starts the session of a long agent. |
 | `scripts/scheduled.sh` | For launchd: sends a scheduled memo (the nightly sync, the daily review) and restarts the agents at night. |
+| `scripts/backup-db.sh` | For launchd: the nightly copy of the database to `~/memo-backups` and iCloud Drive, 14 kept, with the memory and swap in `data/db-backup.log` and one memo to main when the swap is high. |
+| `scripts/nightly-cleanup.sh` | For launchd, optional: quits the foreground apps that are not on the keep list and trims Chrome to one tab. `--dry-run` only reports. |
+| `scripts/draft_lint_hook.py` | A Claude Code PreToolUse hook: checks a mail draft or a chat draft before the tool call runs, and refuses one that breaks a rule of the draft skills. It is switched on in `local/agent-settings.json`. |
+| `src/who.js` | `memo who <name>`: the people files of the vault that a name can mean, by name, nickname, alias and `people/_settled.md`. |
+| `src/memory-fixes.js`, `src/retrieval-checklist.js`, `src/helper-checklist.js`, `scripts/memory-fixes-report.mjs` | The memory fixes: the retrieval checklist in the start text of each agent, `memo checklist` for the brief of a helper, their switch `local/memory-fixes.json`, and the report of their timing log. |
 | `scripts/pre-push-scan.sh` | The scan for personal data and secrets before a push. |
 | `charters/` | Example instructions of the agents. Your own are in `local/charters/`, one file for each agent or one `team.md` for all. |
 | `local/` | The files of your installation. Git ignores it. |

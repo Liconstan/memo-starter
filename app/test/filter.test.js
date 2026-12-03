@@ -4,7 +4,7 @@ import { makeApp } from './helpers.js';
 import { isWork, shownMemos, step, countText, matches, filterChoices, tabTitle, TAB_TITLES, tagSuggestions, STARTER_TAGS, todayIn, addDays, nextMonday, dueWarning,
   isUgh, ughReason, ughTitle, UGH_WORDS, UGH_DAYS, daysWaited, isHighEnergy, isLowEnergy, HIGH_EFFORTS, PERSONAL_WS, TAB_TAGS,
   focusMemos, focusTitle, readAdhd, saveAdhd, ADHD_KEY, FOCUS_COUNT,
-  MINIMAL_KEY, MINIMAL_WIDGETS, MINIMAL_ALWAYS, minimalDefault, parseMinimal, readMinimal, saveMinimal, setMinimal, minimalClasses, widgetShows, minimalMemos, devicePrefs, loadPrefs, savePrefs, savedWords } from '../ui/filter.js';
+  MINIMAL_KEY, MINIMAL_WIDGETS, MINIMAL_ALWAYS, minimalDefault, parseMinimal, readMinimal, saveMinimal, setMinimal, minimalClasses, widgetShows, minimalMemos, minimalTitle, devicePrefs, loadPrefs, savePrefs, savedWords } from '../ui/filter.js';
 import { makeApp as makeServer, call, TOKEN, LIAISON_TOKEN } from './helpers.js';
 import { existsSync } from 'node:fs';
 import { quickItems, quickAccess } from '../ui/dash.js';
@@ -296,7 +296,7 @@ test('the Inbox has the ADHD mode button with its state, and with the mode off o
 test('the minimal view: the top 3 memos show until she turns them off, every other widget is off until she turns it on (memo 1531)', () => {
   assert.deepEqual(minimalDefault(), ['top3']);
   assert.deepEqual(MINIMAL_WIDGETS.filter((w) => w.on).map((w) => w.key), ['top3']);
-  assert.deepEqual(MINIMAL_WIDGETS.map((w) => w.key), ['top3', 'hero', 'meeting', 'agents', 'suggest', 'today', 'quick', 'keys', 'side', 'refresh']);
+  assert.deepEqual(MINIMAL_WIDGETS.map((w) => w.key), ['top3', 'allmemos', 'hero', 'meeting', 'agents', 'focus', 'asana', 'suggest', 'today', 'quick', 'keys', 'side', 'refresh']);
   for (const w of MINIMAL_WIDGETS) { assert.match(w.key, /^[a-z0-9]+$/); assert.ok(w.label.length > 3, 'each box has words'); }
   assert.equal(new Set(MINIMAL_WIDGETS.map((w) => w.label)).size, MINIMAL_WIDGETS.length);
   // The capture field and the button are no boxes: they always show.
@@ -336,6 +336,38 @@ test('what shows: with ADHD mode on every widget, with it off only the picked on
   assert.deepEqual(minimalMemos(null, ['top3']), []);
 });
 
+test('the minimal view: "All memos" shows the whole list in the order of the Inbox, and wins over "Top 3 memos" (memo 1768)', async () => {
+  assert.deepEqual(MINIMAL_WIDGETS[1], { key: 'allmemos', label: 'All memos' }, 'next to "Top 3 memos", off until she turns it on');
+  assert.ok(!minimalDefault().includes('allmemos'));
+  const queue = [{ id: 5 }, { id: 4 }, { id: 2 }, { id: 6 }, { id: 1 }];
+  assert.deepEqual(minimalMemos(queue, ['allmemos']).map((m) => m.id), [5, 4, 2, 6, 1]);
+  assert.deepEqual(minimalMemos(queue, ['allmemos']), shownMemos(queue, 'all'), 'the list of ADHD mode on with the filter "all"');
+  assert.deepEqual(minimalMemos(queue, ['top3', 'allmemos', 'today']).map((m) => m.id), [5, 4, 2, 6, 1], 'both picked: all of them');
+  assert.deepEqual(minimalMemos(queue, ['top3']).map((m) => m.id), [5, 4, 2]);
+  assert.deepEqual(minimalMemos(null, ['allmemos']), []);
+  assert.deepEqual([minimalTitle(5, ['allmemos']), minimalTitle(5, ['top3', 'allmemos']), minimalTitle(0, ['allmemos'])], ['Memos', 'Memos', 'Memos']);
+  assert.deepEqual([minimalTitle(3, ['top3']), minimalTitle(1, ['top3']), minimalTitle(0, ['today'])], ['Top 3 memos', 'Top memo', 'Memos']);
+  // The stored value, the classes of the page, and the browser.
+  assert.deepEqual(parseMinimal('today,allmemos,top3'), ['top3', 'allmemos', 'today']);
+  assert.deepEqual(setMinimal(['top3'], 'allmemos', true), ['top3', 'allmemos']);
+  assert.deepEqual(minimalClasses(['allmemos']), ['mv-allmemos']);
+  const storage = memoryStorage();
+  assert.equal(saveMinimal(storage, ['allmemos', 'agents']), true);
+  assert.equal(storage.store.get(MINIMAL_KEY), 'allmemos,agents');
+  assert.deepEqual(readMinimal(storage), ['allmemos', 'agents']);
+  // The server takes the key and gives it back.
+  const { app } = makeServer();
+  assert.equal((await call(app, '/api/prefs', { minimal: 'allmemos,top3' })).data.minimal, 'top3,allmemos');
+  assert.equal((await call(app, '/api/prefs', { minimal: 'allmemos' })).data.minimal, 'allmemos');
+  // The page: the column of the list stays for either box, and the title comes from the choice.
+  const page = readFileSync(join(ROOT, 'ui', 'inbox.html'), 'utf8');
+  const css = readFileSync(join(ROOT, 'ui', 'common.css'), 'utf8');
+  assert.ok(css.includes('html.adhd-off:not(.mv-top3):not(.mv-allmemos) .app.inbox .col-main { display: none !important; }'));
+  assert.ok(css.includes('html.adhd-off:not(.mv-top3):not(.mv-allmemos) .app.inbox .col-side { grid-column: 2; }'));
+  assert.ok(!/:not\(\.mv-top3\)(?!:not\(\.mv-allmemos\))/.test(css), 'no rule hides the list for "All memos" alone');
+  assert.ok(page.includes("adhdOn ? 'Memos' : minimalTitle(list.length, minimal);"));
+});
+
 test('the browser keeps the minimal view, and a browser that keeps nothing gives the default (memo 1531)', () => {
   const store = new Map();
   const storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); } };
@@ -360,7 +392,8 @@ test('the page: a rule for each widget of the minimal view, the choice before th
   // Each widget has one rule that takes it off the page while ADHD mode is off and it is not picked. With the mode
   // on (no class adhd-off) no rule of the minimal view applies.
   for (const w of MINIMAL_WIDGETS) {
-    const rules = css.split('\n').filter((l) => l.startsWith(`html.adhd-off:not(.mv-${w.key})`) && l.endsWith('{ display: none !important; }'));
+    // The two boxes of the list share one rule (memo 1768).
+    const rules = css.split('\n').filter((l) => l.startsWith('html.adhd-off:not(') && l.split(' ')[0].includes(`:not(.mv-${w.key})`) && l.endsWith('{ display: none !important; }'));
     assert.ok(rules.length >= 1, `a rule for ${w.key}`);
   }
   for (const line of css.split('\n').filter((l) => /\.mv-[a-z0-9]+\)/.test(l))) assert.ok(line.replace(/^@media \([^)]*\) \{ /, '').startsWith('html.adhd-off:not('), `only with the mode off: ${line}`);
@@ -411,7 +444,7 @@ test('ADHD mode off never makes the page narrower: no width rule for the page, a
   assert.ok(!off.some((l) => /\.agent-strip[^,)]*\{/.test(l) && !l.includes('display: none')), 'the agents keep their row');
   // One column only when the side column is gone; else the two columns of the full view.
   assert.ok(!css.includes('html.adhd-off .app.inbox .columns {'));
-  assert.ok(css.includes('html.adhd-off:not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .columns { grid-template-columns: minmax(0, 1fr); }'));
+  assert.ok(css.includes('html.adhd-off:not(.mv-focus):not(.mv-asana):not(.mv-suggest):not(.mv-today):not(.mv-quick):not(.mv-keys):not(.mv-editing) .app.inbox .columns { grid-template-columns: minmax(0, 1fr); }'));
 });
 
 // ---------- memo 1537: the two choices on the server, for each of her devices ----------
